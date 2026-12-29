@@ -15,6 +15,12 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+       
+        buildConfigField(
+    "String",
+    "OPENAI_API_KEY",
+    "\"${project.findProperty("AURA_OPENAI_API_KEY") ?: ""}\""
+)
     }
 
     buildFeatures {
