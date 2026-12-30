@@ -12,36 +12,36 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build AURA
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout AURA source
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build AURA Debug APK
+      - name: Build APK
         env:
           AURA_OPENAI_API_KEY: ${{ secrets.AURA_OPENAI_API_KEY }}
         run: |
           if [ -z "$AURA_OPENAI_API_KEY" ]; then
-            echo "::error::AURA_OPENAI_API_KEY secret is missing or empty!"
+            echo "Gemini API key is missing"
             exit 1
           fi
 
           gradle :app:assembleDebug "-PAURA_OPENAI_API_KEY=$AURA_OPENAI_API_KEY"
 
-      - name: Upload AURA APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: AURA-Android-APK
