@@ -54,12 +54,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startListening() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) {
+
+        if (checkSelfPermission(
+                Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED) {
+
             requestPermissions(
                 arrayOf(Manifest.permission.RECORD_AUDIO),
                 101
             )
+
             status = "MICROPHONE PERMISSION REQUIRED"
             return
         }
@@ -72,10 +76,13 @@ class MainActivity : ComponentActivity() {
 
         try {
             speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+
+            speechRecognizer =
+                SpeechRecognizer.createSpeechRecognizer(this)
 
             speechRecognizer?.setRecognitionListener(
                 object : RecognitionListener {
+
                     override fun onReadyForSpeech(params: Bundle?) {
                         status = "LISTENING..."
                     }
@@ -85,6 +92,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onRmsChanged(rmsdB: Float) {}
+
                     override fun onBufferReceived(buffer: ByteArray?) {}
 
                     override fun onEndOfSpeech() {
@@ -96,6 +104,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onResults(results: Bundle?) {
+
                         val command = results?.getStringArrayList(
                             SpeechRecognizer.RESULTS_RECOGNITION
                         )?.firstOrNull()
@@ -108,7 +117,11 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onPartialResults(results: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                    override fun onEvent(
+                        eventType: Int,
+                        params: Bundle?
+                    ) {}
                 }
             )
 
@@ -119,10 +132,12 @@ class MainActivity : ComponentActivity() {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
+
                 putExtra(
                     RecognizerIntent.EXTRA_LANGUAGE,
                     Locale.getDefault()
                 )
+
                 putExtra(
                     RecognizerIntent.EXTRA_PARTIAL_RESULTS,
                     false
@@ -132,57 +147,69 @@ class MainActivity : ComponentActivity() {
             speechRecognizer?.startListening(intent)
 
         } catch (e: Exception) {
-            android.util.Log.e("AURA", "Speech error", e)
+            android.util.Log.e("AURA", "Listening error", e)
             status = "LISTENING ERROR"
             speak("I couldn't start listening.")
         }
     }
 
     private fun handleCommand(rawCommand: String) {
+
         status = "COMMAND: $rawCommand"
 
         val command = rawCommand.trim()
+
         val lower = command.lowercase(Locale.ROOT)
 
+        // Ask for camera permission for flashlight
         if (lower.contains("flashlight") ||
             lower.contains("torch")) {
-            if (checkSelfPermission(Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED) {
+
+            if (checkSelfPermission(
+                    Manifest.permission.CAMERA
+                ) != PackageManager.PERMISSION_GRANTED) {
+
                 requestPermissions(
                     arrayOf(Manifest.permission.CAMERA),
                     102
                 )
+
                 status = "CAMERA PERMISSION REQUIRED"
                 speak("Please grant camera permission and repeat your command.")
                 return
             }
         }
 
-        // Execute phone commands BEFORE Gemini.
+        // Run phone commands BEFORE Gemini
         try {
-            val result = AuraCommandEngine.execute(this, command)
+            val action = AuraCommandEngine.execute(
+                this,
+                command
+            )
 
-            if (result != null) {
-                status = "AURA ACTION: $result"
-                speak(result)
+            if (action != null) {
+                status = "AURA ACTION: $action"
+                speak(action)
                 return
             }
 
         } catch (e: Exception) {
-            android.util.Log.e("AURA", "Command engine error", e)
+            android.util.Log.e("AURA", "Command error", e)
             status = "PHONE COMMAND ERROR"
             speak("I couldn't complete that phone command.")
             return
         }
 
-        // Only normal questions go to Gemini.
+        // Only ordinary questions go to Gemini
         askAura(command)
     }
 
     private fun askAura(question: String) {
+
         status = "CONNECTING TO GEMINI..."
 
         lifecycleScope.launch {
+
             try {
                 val answer = withContext(Dispatchers.IO) {
                     AuraApi.ask(question)
@@ -227,6 +254,7 @@ private fun AuraScreen(
     onListen: () -> Unit,
     onAccessibility: () -> Unit
 ) {
+
     val background = Color(0xFF030811)
     val blue = Color(0xFF28BFFF)
 
@@ -237,17 +265,22 @@ private fun AuraScreen(
             surface = Color(0xFF0B1725)
         )
     ) {
+
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = background
         ) {
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(24.dp),
+
                 horizontalAlignment = Alignment.CenterHorizontally,
+
                 verticalArrangement = Arrangement.Center
             ) {
+
                 Text(
                     text = "A U R A",
                     color = blue,
@@ -264,7 +297,10 @@ private fun AuraScreen(
 
                 Spacer(modifier = Modifier.height(42.dp))
 
-                Canvas(modifier = Modifier.size(220.dp)) {
+                Canvas(
+                    modifier = Modifier.size(220.dp)
+                ) {
+
                     drawCircle(
                         color = blue.copy(alpha = 0.12f),
                         radius = size.minDimension * 0.48f
@@ -303,6 +339,7 @@ private fun AuraScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
+
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF087FC0)
                     )
