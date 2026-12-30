@@ -31,7 +31,15 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build AURA Debug APK
-        run: gradle :app:assembleDebug -PAURA_OPENAI_API_KEY="${{ secrets.AURA_OPENAI_API_KEY }}"
+        env:
+          AURA_OPENAI_API_KEY: ${{ secrets.AURA_OPENAI_API_KEY }}
+        run: |
+          if [ -z "$AURA_OPENAI_API_KEY" ]; then
+            echo "::error::AURA_OPENAI_API_KEY secret is missing or empty!"
+            exit 1
+          fi
+
+          gradle :app:assembleDebug "-PAURA_OPENAI_API_KEY=$AURA_OPENAI_API_KEY"
 
       - name: Upload AURA APK
         uses: actions/upload-artifact@v4
