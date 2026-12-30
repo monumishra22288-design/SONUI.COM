@@ -4,6 +4,7 @@ package com.aura.assistant
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var textToSpeech: TextToSpeech? = null
 
     private var status by mutableStateOf("SYSTEM STANDBY")
+    private var pendingFloating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,8 +50,73 @@ class MainActivity : ComponentActivity() {
             AuraScreen(
                 status = status,
                 onListen = { startListening() },
-                onAccessibility = { openAccessibilitySettings() }
+                onAccessibility = { openAccessibilitySettings() },
+                onFloating = { enableFloatingAura() }
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        if (pendingFloating) {
+            pendingFloating = false
+
+            if (Settings.canDrawOverlays(this)) {
+                startFloatingService()
+            }
+        }
+
+        if (intent?.getBooleanExtra(
+                "AURA_START_LISTENING", false
+            ) == true) {
+
+            intent.removeExtra("AURA_START_LISTENING")
+
+            window.decorView.post {
+                startListening()
+            }
+        }
+    }
+
+    private fun enableFloatingAura() {
+        if (Settings.canDrawOverlays(this)) {
+            startFloatingService()
+        } else {
+            pendingFloating = true
+
+            val overlayIntent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+
+            startActivity(overlayIntent)
+        }
+    }
+
+    private fun startFloatingService() {
+        try {
+            val serviceIntent = Intent(
+                this,
+                AuraFloatingService::class.java
+            )
+
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+
+            status = "FLOATING AURA ACTIVE"
+
+        } catch (e: Exception) {
+            android.util.Log.e("AURA", "Floating service error", e)
+            status = "COULD NOT START FLOATING AURA"
         }
     }
 
@@ -104,7 +171,6 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onResults(results: Bundle?) {
-
                         val command = results?.getStringArrayList(
                             SpeechRecognizer.RESULTS_RECOGNITION
                         )?.firstOrNull()
@@ -125,7 +191,7 @@ class MainActivity : ComponentActivity() {
                 }
             )
 
-            val intent = Intent(
+            val speechIntent = Intent(
                 RecognizerIntent.ACTION_RECOGNIZE_SPEECH
             ).apply {
                 putExtra(
@@ -144,7 +210,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            speechRecognizer?.startListening(intent)
+            speechRecognizer?.startListening(speechIntent)
 
         } catch (e: Exception) {
             android.util.Log.e("AURA", "Listening error", e)
@@ -154,14 +220,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleCommand(rawCommand: String) {
-
         status = "COMMAND: $rawCommand"
 
         val command = rawCommand.trim()
-
         val lower = command.lowercase(Locale.ROOT)
 
-        // Ask for camera permission for flashlight
         if (lower.contains("flashlight") ||
             lower.contains("torch")) {
 
@@ -180,7 +243,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Run phone commands BEFORE Gemini
         try {
             val action = AuraCommandEngine.execute(
                 this,
@@ -200,16 +262,13 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // Only ordinary questions go to Gemini
         askAura(command)
     }
 
     private fun askAura(question: String) {
-
         status = "CONNECTING TO GEMINI..."
 
         lifecycleScope.launch {
-
             try {
                 val answer = withContext(Dispatchers.IO) {
                     AuraApi.ask(question)
@@ -252,9 +311,9 @@ class MainActivity : ComponentActivity() {
 private fun AuraScreen(
     status: String,
     onListen: () -> Unit,
-    onAccessibility: () -> Unit
+    onAccessibility: () -> Unit,
+    onFloating: () -> Unit
 ) {
-
     val background = Color(0xFF030811)
     val blue = Color(0xFF28BFFF)
 
@@ -265,22 +324,17 @@ private fun AuraScreen(
             surface = Color(0xFF0B1725)
         )
     ) {
-
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = background
         ) {
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(24.dp),
-
                 horizontalAlignment = Alignment.CenterHorizontally,
-
                 verticalArrangement = Arrangement.Center
             ) {
-
                 Text(
                     text = "A U R A",
                     color = blue,
@@ -297,10 +351,7 @@ private fun AuraScreen(
 
                 Spacer(modifier = Modifier.height(42.dp))
 
-                Canvas(
-                    modifier = Modifier.size(220.dp)
-                ) {
-
+                Canvas(modifier = Modifier.size(220.dp)) {
                     drawCircle(
                         color = blue.copy(alpha = 0.12f),
                         radius = size.minDimension * 0.48f
@@ -332,14 +383,13 @@ private fun AuraScreen(
                     fontSize = 13.sp
                 )
 
-                Spacer(modifier = Modifier.height(30.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 Button(
                     onClick = onListen,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
-
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF087FC0)
                     )
@@ -347,7 +397,18 @@ private fun AuraScreen(
                     Text("TALK TO AURA")
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = onFloating,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Text("ENABLE FLOATING AURA")
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedButton(
                     onClick = onAccessibility,
