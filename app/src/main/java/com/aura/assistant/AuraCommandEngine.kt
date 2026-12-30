@@ -16,12 +16,33 @@ import java.util.Locale
 object AuraCommandEngine {
 
     fun execute(context: Context, rawCommand: String): String? {
-
         val command = rawCommand
             .lowercase(Locale.ROOT)
             .replace(Regex("[^a-z0-9 ]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+
+        // App launching FIRST
+        val prefixes = listOf(
+            "please open ",
+            "can you open ",
+            "could you open ",
+            "hey aura open ",
+            "aura open ",
+            "open ",
+            "launch ",
+            "start ",
+            "run "
+        )
+
+        for (prefix in prefixes) {
+            if (command.startsWith(prefix)) {
+                val appName = command.removePrefix(prefix).trim()
+                if (appName.isNotEmpty()) {
+                    return openApp(context, appName)
+                }
+            }
+        }
 
         // Accessibility controls
         AuraAccessibilityService.runCommand(command)?.let {
@@ -35,12 +56,8 @@ object AuraCommandEngine {
         }
 
         // Camera
-        if (command in listOf(
-                "open camera",
-                "launch camera",
-                "take a photo",
-                "start camera"
-            )) {
+        if (command.contains("open camera") ||
+            command == "take a photo") {
             return try {
                 context.startActivity(
                     Intent(MediaStore.ACTION_IMAGE_CAPTURE)
@@ -58,7 +75,7 @@ object AuraCommandEngine {
             return setAlarm(context, command)
         }
 
-        // Wi-Fi settings
+        // Wi-Fi
         if (command.contains("wifi")) {
             return openSettings(
                 context,
@@ -67,7 +84,7 @@ object AuraCommandEngine {
             )
         }
 
-        // Bluetooth settings
+        // Bluetooth
         if (command.contains("bluetooth")) {
             return openSettings(
                 context,
@@ -76,7 +93,7 @@ object AuraCommandEngine {
             )
         }
 
-        // Display settings
+        // Display
         if (command.contains("brightness") ||
             command.contains("display settings")) {
             return openSettings(
@@ -90,60 +107,93 @@ object AuraCommandEngine {
             Context.AUDIO_SERVICE
         ) as AudioManager
 
-        // Volume up
-        if (command.contains("increase volume") ||
-            command.contains("volume up")) {
-
+        if (command.contains("volume up") ||
+            command.contains("increase volume")) {
             audio.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC,
                 AudioManager.ADJUST_RAISE,
                 AudioManager.FLAG_SHOW_UI
             )
-
             return "Increasing volume."
         }
 
-        // Volume down
-        if (command.contains("decrease volume") ||
-            command.contains("volume down")) {
-
+        if (command.contains("volume down") ||
+            command.contains("decrease volume")) {
             audio.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC,
                 AudioManager.ADJUST_LOWER,
                 AudioManager.FLAG_SHOW_UI
             )
-
             return "Decreasing volume."
         }
 
-        // Open installed apps
-        val appName = when {
-            command.startsWith("please open ") ->
-                command.removePrefix("please open ")
-
-            command.startsWith("can you open ") ->
-                command.removePrefix("can you open ")
-
-            command.startsWith("could you open ") ->
-                command.removePrefix("could you open ")
-
-            command.startsWith("open ") ->
-                command.removePrefix("open ")
-
-            command.startsWith("launch ") ->
-                command.removePrefix("launch ")
-
-            command.startsWith("start ") ->
-                command.removePrefix("start ")
-
-            else -> null
-        }
-
-        if (!appName.isNullOrBlank()) {
-            return openApp(context, appName.trim())
-        }
-
         return null
+    }
+
+    private fun openApp(
+        context: Context,
+        requestedName: String
+    ): String {
+        val manager = context.packageManager
+
+        return try {
+            val apps = manager.getInstalledApplications(
+                PackageManager.GET_META_DATA
+            )
+
+            val app = apps.firstOrNull {
+                manager.getApplicationLabel(it)
+                    .toString().equals(requestedName, true)
+            } ?: apps.firstOrNull {
+                manager.getApplicationLabel(it)
+                    .toString().contains(requestedName, true)
+            } ?: return "I couldn't find $requestedName. Check whether it is installed."
+
+            val launchIntent =
+                manager.getLaunchIntentForPackage(app.packageName)
+                    ?: return "I couldn't launch $requestedName."
+
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+
+            "Opening ${manager.getApplicationLabel(app)}."
+
+        } catch (e: Exception) {
+            android.util.Log.e("AURA", "App launch error", e)
+            "I couldn't open $requestedName."
+        }
+    }
+
+    private fun controlFlashlight(
+        context: Context,
+        command: String
+    ): String {
+        if (context.checkSelfPermission(
+                Manifest.permission.CAMERA
+            ) != PackageManager.PERMISSION_GRANTED) {
+            return "Please grant camera permission first."
+        }
+
+        return try {
+            val manager = context.getSystemService(
+                Context.CAMERA_SERVICE
+            ) as CameraManager
+
+            val cameraId = manager.cameraIdList.firstOrNull {
+                manager.getCameraCharacteristics(it).get(
+                    CameraCharacteristics.FLASH_INFO_AVAILABLE
+                ) == true
+            } ?: return "No flashlight found."
+
+            val off = command.contains("off")
+            manager.setTorchMode(cameraId, !off)
+
+            if (off) "Flashlight turned off."
+            else "Flashlight turned on."
+
+        } catch (e: Exception) {
+            "I couldn't control the flashlight."
+        }
     }
 
     private fun openSettings(
@@ -159,44 +209,7 @@ object AuraCommandEngine {
             )
             message
         } catch (e: Exception) {
-            "I couldn't open that setting."
-        }
-    }
-
-    private fun controlFlashlight(
-        context: Context,
-        command: String
-    ): String {
-
-        if (context.checkSelfPermission(
-                Manifest.permission.CAMERA
-            ) != PackageManager.PERMISSION_GRANTED) {
-            return "Please grant AURA camera permission first."
-        }
-
-        return try {
-            val manager = context.getSystemService(
-                Context.CAMERA_SERVICE
-            ) as CameraManager
-
-            val cameraId = manager.cameraIdList.firstOrNull {
-                manager.getCameraCharacteristics(it).get(
-                    CameraCharacteristics.FLASH_INFO_AVAILABLE
-                ) == true
-            } ?: return "No flashlight was found."
-
-            val turnOff = command.contains("off")
-
-            manager.setTorchMode(cameraId, !turnOff)
-
-            if (turnOff) {
-                "Flashlight turned off."
-            } else {
-                "Flashlight turned on."
-            }
-
-        } catch (e: Exception) {
-            "I couldn't control the flashlight."
+            "I couldn't open those settings."
         }
     }
 
@@ -204,18 +217,17 @@ object AuraCommandEngine {
         context: Context,
         command: String
     ): String {
-
         val match = Regex(
             """(\d{1,2})(?::(\d{2}))?\s*(am|pm)?"""
         ).find(command)
-            ?: return "Say a time, for example, set alarm for 6 AM."
+            ?: return "Say a time, like set alarm for 6 AM."
 
         var hour = match.groupValues[1].toIntOrNull()
             ?: return "Invalid alarm time."
 
         val minute = match.groupValues[2]
             .ifBlank { "0" }.toIntOrNull()
-            ?: return "Invalid alarm minutes."
+            ?: return "Invalid minutes."
 
         val period = match.groupValues[3]
 
@@ -234,50 +246,9 @@ object AuraCommandEngine {
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
-
-            "Opening alarm creation. Please confirm the alarm."
-
+            "Opening alarm creation."
         } catch (e: Exception) {
             "I couldn't open the alarm app."
-        }
-    }
-
-    private fun openApp(
-        context: Context,
-        appName: String
-    ): String {
-
-        return try {
-            val manager = context.packageManager
-
-            val apps = manager.getInstalledApplications(
-                PackageManager.GET_META_DATA
-            )
-
-            val app = apps.firstOrNull {
-                manager.getApplicationLabel(it)
-                    .toString()
-                    .equals(appName, ignoreCase = true)
-            } ?: apps.firstOrNull {
-                manager.getApplicationLabel(it)
-                    .toString()
-                    .contains(appName, ignoreCase = true)
-            } ?: return "I couldn't find $appName on your phone."
-
-            val launchIntent =
-                manager.getLaunchIntentForPackage(app.packageName)
-                    ?: return "I couldn't launch $appName."
-
-            launchIntent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-            )
-
-            context.startActivity(launchIntent)
-
-            "Opening $appName."
-
-        } catch (e: Exception) {
-            "I couldn't open $appName."
         }
     }
 }
