@@ -13,6 +13,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -55,6 +56,43 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("SYSTEM STANDBY")
     private var pendingFloating = false
 
+    // Permission launchers
+
+    private val wakeMicPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                startWakeWordService()
+            } else {
+                status = "MICROPHONE PERMISSION DENIED"
+            }
+        }
+
+    private val speechMicPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                startListening()
+            } else {
+                status = "MICROPHONE PERMISSION DENIED"
+            }
+        }
+
+    private val cameraPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                speak("Camera permission granted. Please repeat your command.")
+                status = "CAMERA PERMISSION GRANTED"
+            } else {
+                status = "CAMERA PERMISSION DENIED"
+                speak("Camera permission is required for flashlight control.")
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -96,7 +134,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleWakeIntent(source: Intent?) {
-        if (source?.getBooleanExtra(
+        if (
+            source?.getBooleanExtra(
                 "AURA_START_LISTENING",
                 false
             ) == true
@@ -113,17 +152,15 @@ class MainActivity : ComponentActivity() {
 
     private fun startWakeWordService() {
 
-        if (checkSelfPermission(
+        if (
+            checkSelfPermission(
                 Manifest.permission.RECORD_AUDIO
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             status = "MICROPHONE PERMISSION REQUIRED"
-
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                103
+            wakeMicPermissionLauncher.launch(
+                Manifest.permission.RECORD_AUDIO
             )
-
             return
         }
 
@@ -149,29 +186,6 @@ class MainActivity : ComponentActivity() {
             )
 
             status = "WAKE SERVICE FAILED"
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(
-            requestCode,
-            permissions,
-            grantResults
-        )
-
-        if (requestCode == 103) {
-            if (
-                grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            ) {
-                startWakeWordService()
-            } else {
-                status = "MICROPHONE PERMISSION DENIED"
-            }
         }
     }
 
@@ -222,16 +236,16 @@ class MainActivity : ComponentActivity() {
 
     private fun startListening() {
 
-        if (checkSelfPermission(
+        if (
+            checkSelfPermission(
                 Manifest.permission.RECORD_AUDIO
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                101
-            )
-
             status = "MICROPHONE PERMISSION REQUIRED"
+
+            speechMicPermissionLauncher.launch(
+                Manifest.permission.RECORD_AUDIO
+            )
             return
         }
 
@@ -273,9 +287,10 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onResults(results: Bundle?) {
-                        val command = results?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )?.firstOrNull()
+                        val command =
+                            results?.getStringArrayList(
+                                SpeechRecognizer.RESULTS_RECOGNITION
+                            )?.firstOrNull()
 
                         if (!command.isNullOrBlank()) {
                             handleCommand(command)
@@ -338,21 +353,16 @@ class MainActivity : ComponentActivity() {
             lower.contains("flashlight") ||
             lower.contains("torch")
         ) {
-            if (checkSelfPermission(
+            if (
+                checkSelfPermission(
                     Manifest.permission.CAMERA
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
-                requestPermissions(
-                    arrayOf(Manifest.permission.CAMERA),
-                    102
-                )
-
                 status = "CAMERA PERMISSION REQUIRED"
 
-                speak(
-                    "Please grant camera permission and repeat your command."
+                cameraPermissionLauncher.launch(
+                    Manifest.permission.CAMERA
                 )
-
                 return
             }
         }
@@ -377,7 +387,6 @@ class MainActivity : ComponentActivity() {
             )
 
             status = "PHONE COMMAND ERROR"
-
             speak("I couldn't complete that phone command.")
             return
         }
@@ -611,8 +620,6 @@ private fun AuraScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // HEY JARVIS ACTIVATION BUTTON
-
                 Button(
                     onClick = onWake,
                     modifier = Modifier
@@ -668,11 +675,7 @@ private fun AuraScreen(
                 ) {
                     StatusItem(
                         title = "AI CORE",
-                        value = if (active) {
-                            "ACTIVE"
-                        } else {
-                            "STANDBY"
-                        },
+                        value = if (active) "ACTIVE" else "STANDBY",
                         active = active
                     )
 
@@ -804,8 +807,6 @@ private fun AuraReactor(active: Boolean) {
             0.07f
         }
 
-        // Soft reactor glow
-
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -823,8 +824,6 @@ private fun AuraReactor(active: Boolean) {
             radius = radius * 1.25f,
             center = Offset(cx, cy)
         )
-
-        // Branching electric veins
 
         for (i in 0 until 12) {
 
@@ -864,11 +863,7 @@ private fun AuraReactor(active: Boolean) {
                     alpha = veinAlpha * 0.35f
                 ),
                 style = Stroke(
-                    width = if (active) {
-                        7.dp.toPx()
-                    } else {
-                        3.dp.toPx()
-                    },
+                    width = if (active) 7.dp.toPx() else 3.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             )
@@ -877,16 +872,10 @@ private fun AuraReactor(active: Boolean) {
                 path = vein,
                 color = blue.copy(alpha = veinAlpha),
                 style = Stroke(
-                    width = if (active) {
-                        1.8.dp.toPx()
-                    } else {
-                        0.7.dp.toPx()
-                    },
+                    width = if (active) 1.8.dp.toPx() else 0.7.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             )
-
-            // Small electric branches
 
             val branch = Path().apply {
                 moveTo(p1.x, p1.y)
@@ -909,24 +898,16 @@ private fun AuraReactor(active: Boolean) {
             )
         }
 
-        // Outer reactor ring
-
         drawCircle(
             color = blue.copy(alpha = glowAlpha),
             radius = radius * 0.91f,
             style = Stroke(width = 2.dp.toPx())
         )
 
-        // Rotating segmented rings
-
         for (i in 0 until 4) {
             drawArc(
                 color = blue.copy(
-                    alpha = if (active) {
-                        0.9f * pulse
-                    } else {
-                        0.18f
-                    }
+                    alpha = if (active) 0.9f * pulse else 0.18f
                 ),
                 startAngle = rotation + i * 90f,
                 sweepAngle = 55f,
@@ -943,8 +924,6 @@ private fun AuraReactor(active: Boolean) {
             )
         }
 
-        // Inner metallic ring
-
         drawCircle(
             color = Color(0xFF54778C).copy(
                 alpha = if (active) 0.8f else 0.35f
@@ -958,8 +937,6 @@ private fun AuraReactor(active: Boolean) {
             radius = radius * 0.34f,
             style = Stroke(width = 3.dp.toPx())
         )
-
-        // Bright central core
 
         drawCircle(
             brush = Brush.radialGradient(
