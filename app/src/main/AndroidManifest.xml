@@ -11,8 +11,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-
-    <!-- Floating AURA permission -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature
@@ -42,10 +40,17 @@
             android:name=".AuraFloatingService"
             android:exported="false" />
 
-        <!-- Existing listening service -->
+        <!-- Existing AURA listening service -->
         <service
             android:name=".AuraListeningService"
             android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- New offline Hey Jarvis detector -->
+        <service
+            android:name=".AuraWakeWordService"
+            android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
         <!-- Accessibility control -->
