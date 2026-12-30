@@ -2,22 +2,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Internet and voice -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
-    <!-- Camera and flashlight -->
     <uses-permission android:name="android.permission.CAMERA" />
-
-    <!-- Foreground service -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-
-    <!-- Notifications and wake lock -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-
-    <!-- App discovery -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <uses-feature
@@ -30,7 +21,6 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
 
-        <!-- Main AURA screen -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -42,13 +32,11 @@
 
         </activity>
 
-        <!-- AURA listening service -->
         <service
             android:name=".AuraListeningService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Accessibility service -->
         <service
             android:name=".AuraAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
@@ -64,7 +52,6 @@
 
         </service>
 
-        <!-- AURA home screen widget -->
         <receiver
             android:name=".AuraWidgetProvider"
             android:exported="true">
@@ -82,3 +69,4 @@
     </application>
 
 </manifest>
+
