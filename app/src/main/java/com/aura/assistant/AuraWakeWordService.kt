@@ -1,4 +1,3 @@
-
 package com.aura.assistant
 
 import android.app.Notification
@@ -64,24 +63,29 @@ class AuraWakeWordService : Service() {
 
             detector?.start { score ->
 
-                if (detected) return@start
+                if (detected) {
+                    return@start
+                }
 
                 detected = true
 
-                Log.i("AURA_WAKE", "Hey Jarvis detected: $score")
+                Log.i(
+                    "AURA_WAKE",
+                    "Hey Jarvis detected: $score"
+                )
 
-                // Release the wake-word microphone before speech recognition.
+                // Release microphone before speech recognition.
                 stopDetector()
 
                 val launchIntent = Intent(
                     this,
                     MainActivity::class.java
                 ).apply {
-                   setFlags(
-    Intent.FLAG_ACTIVITY_NEW_TASK or
-    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-    Intent.FLAG_ACTIVITY_CLEAR_TOP
-) 
+                    setFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    )
 
                     putExtra("AURA_START_LISTENING", true)
                 }
@@ -89,16 +93,28 @@ class AuraWakeWordService : Service() {
                 try {
                     startActivity(launchIntent)
                 } catch (e: Exception) {
-                    Log.e("AURA_WAKE", "Could not open AURA", e)
+                    Log.e(
+                        "AURA_WAKE",
+                        "Could not open AURA",
+                        e
+                    )
                 }
 
                 stopSelf()
             }
 
-            Log.i("AURA_WAKE", "Wake-word detector started")
+            Log.i(
+                "AURA_WAKE",
+                "Wake-word detector started"
+            )
 
         } catch (e: Exception) {
-            Log.e("AURA_WAKE", "Detector failed", e)
+            Log.e(
+                "AURA_WAKE",
+                "Detector failed",
+                e
+            )
+
             stopDetector()
             stopSelf()
         }
@@ -111,7 +127,11 @@ class AuraWakeWordService : Service() {
             detector?.stop()
             detector?.release()
         } catch (e: Exception) {
-            Log.e("AURA_WAKE", "Detector cleanup error", e)
+            Log.e(
+                "AURA_WAKE",
+                "Detector cleanup error",
+                e
+            )
         }
 
         detector = null
@@ -119,6 +139,7 @@ class AuraWakeWordService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "AURA Voice Wake",
@@ -135,14 +156,18 @@ class AuraWakeWordService : Service() {
         }
     }
 
-    private fun createNotification(message: String): Notification {
+    private fun createNotification(
+        message: String
+    ): Notification {
 
         val openIntent = Intent(
             this,
             MainActivity::class.java
         ).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            setFlags(
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
         }
 
         val pendingIntent = PendingIntent.getActivity(
@@ -150,7 +175,7 @@ class AuraWakeWordService : Service() {
             501,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or
-                    PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.FLAG_IMMUTABLE
         )
 
         val builder =
@@ -164,8 +189,8 @@ class AuraWakeWordService : Service() {
         return builder
             .setContentTitle("AURA Voice Standby")
             .setContentText(message)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pendingIntent)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .build()
     }
@@ -175,11 +200,16 @@ class AuraWakeWordService : Service() {
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder? {
+        return null
+    }
 
     companion object {
-        const val ACTION_STOP = "com.aura.assistant.STOP_WAKE"
+        const val ACTION_STOP =
+            "com.aura.assistant.STOP_WAKE"
+
         const val NOTIFICATION_ID = 8201
+
         const val CHANNEL_ID = "aura_voice_wake"
     }
 }
