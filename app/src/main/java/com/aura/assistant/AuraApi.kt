@@ -13,11 +13,11 @@ object AuraApi {
         val key = BuildConfig.OPENAI_API_KEY
 
         require(key.isNotBlank()) {
-            "Gemini API key is missing!"
+            "Gemini API key is missing. Check GitHub Secrets."
         }
 
         val url = URL(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
         )
 
         val connection = url.openConnection() as HttpURLConnection
@@ -34,13 +34,12 @@ object AuraApi {
             .put(
                 "contents",
                 JSONArray().put(
-                    JSONObject()
-                        .put(
-                            "parts",
-                            JSONArray().put(
-                                JSONObject().put("text", prompt)
-                            )
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put("text", prompt)
                         )
+                    )
                 )
             )
             .toString()
@@ -49,34 +48,49 @@ object AuraApi {
             it.write(body.toByteArray(Charsets.UTF_8))
         }
 
-        val code = connection.responseCode
+        val responseCode = connection.responseCode
 
-        val stream = if (code in 200..299) {
+        val stream = if (responseCode in 200..299) {
             connection.inputStream
         } else {
             connection.errorStream
         }
 
-        val response = stream.bufferedReader().use { it.readText() }
+        val response = stream.bufferedReader().use {
+            it.readText()
+        }
 
         connection.disconnect()
 
-        if (code !in 200..299) {
-            error("Gemini error $code: $response")
+        if (responseCode !in 200..299) {
+            error("Gemini API Error $responseCode: $response")
         }
 
         val json = JSONObject(response)
-        val parts = json.optJSONArray("candidates")
-            ?.optJSONObject(0)
+
+        val candidates = json.optJSONArray("candidates")
+            ?: JSONArray()
+
+        val parts = candidates
+            .optJSONObject(0)
             ?.optJSONObject("content")
             ?.optJSONArray("parts")
             ?: JSONArray()
 
-        val answer = (0 until parts.length()).mapNotNull {
-            parts.optJSONObject(it)?.optString("text")
-                ?.takeIf { text -> text.isNotBlank() }
-        }.joinToString("\n")
+        val answer = StringBuilder()
 
-        return answer.ifBlank { "Gemini returned an empty answer." }
+        for (i in 0 until parts.length()) {
+            val text = parts.optJSONObject(i)
+                ?.optString("text")
+                .orEmpty()
+
+            if (text.isNotBlank()) {
+                answer.append(text)
+            }
+        }
+
+        return answer.toString().ifBlank {
+            "Gemini returned an empty response."
+        }
     }
 }
