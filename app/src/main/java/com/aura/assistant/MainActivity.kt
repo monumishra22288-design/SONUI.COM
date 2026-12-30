@@ -156,38 +156,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         recognizer?.startListening(intent)
     }
 
-    private fun askAura(question: String) {
+   
+private fun askAura(question: String) {
 
-        status = "THINKING..."
+    status = "CONNECTING TO AI..."
 
-        lifecycleScope.launch {
-
-            try {
-
-                val answer = withContext(Dispatchers.IO) {
-                    AuraApi.ask(question)
-                }
-
-                status = "AURA RESPONDING"
-                speak(answer)
-
-            } catch (e: Exception) {
-
-                status = "CONNECTION ERROR"
-
-                val errorMessage = e.message
-                    ?: "Unknown error"
-
-                speak("Sorry, I couldn't connect to my AI service.")
-
-                android.util.Log.e(
-                    "AURA",
-                    "AI request failed",
-                    e
-                )
+    lifecycleScope.launch {
+        try {
+            val answer = withContext(Dispatchers.IO) {
+                AuraApi.ask(question)
             }
+
+            status = "AURA RESPONDING"
+            speak(answer)
+
+        } catch (e: Exception) {
+
+            val detail = e.message ?: "Unknown error"
+
+            android.util.Log.e("AURA", "API ERROR", e)
+
+            status = "ERROR: ${detail.take(100)}"
+
+            speak("AURA connection failed. Please check the error on your screen.")
         }
     }
+}
+ 
 
     private fun startListeningService() {
 
