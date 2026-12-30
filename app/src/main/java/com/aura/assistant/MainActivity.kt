@@ -1,3 +1,4 @@
+
 package com.aura.assistant
 
 import android.Manifest
@@ -53,10 +54,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startListening() {
-        if (
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(
                 arrayOf(Manifest.permission.RECORD_AUDIO),
                 101
@@ -67,18 +66,16 @@ class MainActivity : ComponentActivity() {
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             status = "VOICE RECOGNITION UNAVAILABLE"
-            speak("Voice recognition is not available.")
+            speak("Voice recognition is unavailable.")
             return
         }
 
         try {
             speechRecognizer?.destroy()
-
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
 
             speechRecognizer?.setRecognitionListener(
                 object : RecognitionListener {
-
                     override fun onReadyForSpeech(params: Bundle?) {
                         status = "LISTENING..."
                     }
@@ -88,7 +85,6 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onRmsChanged(rmsdB: Float) {}
-
                     override fun onBufferReceived(buffer: ByteArray?) {}
 
                     override fun onEndOfSpeech() {
@@ -100,11 +96,9 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onResults(results: Bundle?) {
-                        val matches = results?.getStringArrayList(
+                        val command = results?.getStringArrayList(
                             SpeechRecognizer.RESULTS_RECOGNITION
-                        )
-
-                        val command = matches?.firstOrNull()
+                        )?.firstOrNull()
 
                         if (!command.isNullOrBlank()) {
                             handleCommand(command)
@@ -114,11 +108,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onPartialResults(results: Bundle?) {}
-
-                    override fun onEvent(
-                        eventType: Int,
-                        params: Bundle?
-                    ) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
                 }
             )
 
@@ -142,24 +132,22 @@ class MainActivity : ComponentActivity() {
             speechRecognizer?.startListening(intent)
 
         } catch (e: Exception) {
+            android.util.Log.e("AURA", "Speech error", e)
             status = "LISTENING ERROR"
             speak("I couldn't start listening.")
         }
     }
 
-    private fun handleCommand(command: String) {
-        status = "COMMAND: $command"
+    private fun handleCommand(rawCommand: String) {
+        status = "COMMAND: $rawCommand"
 
-        val lower = command.lowercase(Locale.getDefault())
+        val command = rawCommand.trim()
+        val lower = command.lowercase(Locale.ROOT)
 
-        if (
-            lower.contains("flashlight") ||
-            lower.contains("torch")
-        ) {
-            if (
-                checkSelfPermission(Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
+        if (lower.contains("flashlight") ||
+            lower.contains("torch")) {
+            if (checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(
                     arrayOf(Manifest.permission.CAMERA),
                     102
@@ -170,21 +158,24 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Execute phone commands BEFORE Gemini.
         try {
-            val action = AuraCommandEngine.execute(this, command)
+            val result = AuraCommandEngine.execute(this, command)
 
-            if (action != null) {
-                status = "AURA ACTION: $action"
-                speak(action)
+            if (result != null) {
+                status = "AURA ACTION: $result"
+                speak(result)
                 return
             }
+
         } catch (e: Exception) {
-            android.util.Log.e("AURA", "COMMAND ERROR", e)
-            status = "COMMAND ERROR"
+            android.util.Log.e("AURA", "Command engine error", e)
+            status = "PHONE COMMAND ERROR"
             speak("I couldn't complete that phone command.")
             return
         }
 
+        // Only normal questions go to Gemini.
         askAura(command)
     }
 
@@ -201,7 +192,7 @@ class MainActivity : ComponentActivity() {
                 speak(answer)
 
             } catch (e: Exception) {
-                android.util.Log.e("AURA", "API ERROR", e)
+                android.util.Log.e("AURA", "API error", e)
                 status = "AI CONNECTION ERROR"
                 speak("Sorry, I couldn't connect to my AI service.")
             }
