@@ -1,209 +1,231 @@
-
 package com.aura.assistant
 
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val DeepBlack = Color(0xFF03070D)
-private val Neon = Color(0xFF20BFFF)
-private val Silver = Color(0xFFB9C8D6)
+class MainActivity : ComponentActivity() {
 
-class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
-
-    private var tts: TextToSpeech? = null
-    private var recognizer: SpeechRecognizer? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var textToSpeech: TextToSpeech? = null
 
     private var status by mutableStateOf("SYSTEM STANDBY")
-
-    private val permission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                listen()
-            } else {
-                status = "MICROPHONE PERMISSION DENIED"
-            }
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        tts = TextToSpeech(this, this)
+        textToSpeech = TextToSpeech(this) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                textToSpeech?.language = Locale.US
+            }
+        }
 
         setContent {
             AuraScreen(
                 status = status,
-                onListen = { listen() },
-                onStartBackground = { startListeningService() }
+                onListen = { startListening() },
+                onAccessibility = { openAccessibilitySettings() }
             )
         }
     }
 
-    override fun onInit(result: Int) {
-        if (result == TextToSpeech.SUCCESS) {
-            tts?.language = Locale.US
-        }
-    }
-
-    private fun speak(message: String) {
-        tts?.speak(
-            message,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "aura_reply"
-        )
-    }
-
-    private fun listen() {
-
-        if (ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) != PackageManager.PERMISSION_GRANTED
+    private fun startListening() {
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
         ) {
-            permission.launch(Manifest.permission.RECORD_AUDIO)
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                101
+            )
+            status = "MICROPHONE PERMISSION REQUIRED"
             return
         }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status = "SPEECH RECOGNITION UNAVAILABLE"
-            speak("Speech recognition is unavailable.")
+            status = "VOICE RECOGNITION UNAVAILABLE"
+            speak("Voice recognition is not available.")
             return
         }
 
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        try {
+            speechRecognizer?.destroy()
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+
+            speechRecognizer?.setRecognitionListener(
+                object : RecognitionListener {
+
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        status = "LISTENING..."
+                    }
+
+                    override fun onBeginningOfSpeech() {
+                        status = "HEARING YOUR VOICE..."
+                    }
+
+                    override fun onRmsChanged(rmsdB: Float) {}
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {
+                        status = "PROCESSING..."
+                    }
+
+                    override fun onError(error: Int) {
+                        status = "VOICE ERROR: $error"
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val matches = results?.getStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION
+                        )
+
+                        val command = matches?.firstOrNull()
+
+                        if (!command.isNullOrBlank()) {
+                            handleCommand(command)
+                        } else {
+                            status = "NO COMMAND DETECTED"
+                        }
+                    }
+
+                    override fun onPartialResults(results: Bundle?) {}
+
+                    override fun onEvent(
+                        eventType: Int,
+                        params: Bundle?
+                    ) {}
+                }
             )
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE,
-                Locale.getDefault()
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                false
-            )
+
+            val intent = Intent(
+                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            ).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    Locale.getDefault()
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                    false
+                )
+            }
+
+            speechRecognizer?.startListening(intent)
+
+        } catch (e: Exception) {
+            status = "LISTENING ERROR"
+            speak("I couldn't start listening.")
+        }
+    }
+
+    private fun handleCommand(command: String) {
+        status = "COMMAND: $command"
+
+        val lower = command.lowercase(Locale.getDefault())
+
+        if (
+            lower.contains("flashlight") ||
+            lower.contains("torch")
+        ) {
+            if (
+                checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(
+                    arrayOf(Manifest.permission.CAMERA),
+                    102
+                )
+                status = "CAMERA PERMISSION REQUIRED"
+                speak("Please grant camera permission and repeat your command.")
+                return
+            }
         }
 
-        status = "LISTENING..."
+        try {
+            val action = AuraCommandEngine.execute(this, command)
 
-        recognizer?.setRecognitionListener(object : RecognitionListener {
+            if (action != null) {
+                status = "AURA ACTION: $action"
+                speak(action)
+                return
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("AURA", "COMMAND ERROR", e)
+            status = "COMMAND ERROR"
+            speak("I couldn't complete that phone command.")
+            return
+        }
 
-            override fun onResults(results: Bundle?) {
+        askAura(command)
+    }
 
-                val question = results
-                    ?.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION
-                    )
-                    ?.firstOrNull()
-                    .orEmpty()
+    private fun askAura(question: String) {
+        status = "CONNECTING TO GEMINI..."
 
-                if (question.isBlank()) {
-                    status = "NO SPEECH DETECTED"
-                    return
+        lifecycleScope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) {
+                    AuraApi.ask(question)
                 }
 
-                askAura(question)
+                status = "AURA RESPONDING"
+                speak(answer)
+
+            } catch (e: Exception) {
+                android.util.Log.e("AURA", "API ERROR", e)
+                status = "AI CONNECTION ERROR"
+                speak("Sorry, I couldn't connect to my AI service.")
             }
-
-            override fun onError(error: Int) {
-                status = "LISTENING ERROR"
-                speak("I couldn't hear you. Please try again.")
-            }
-
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-
-        recognizer?.startListening(intent)
-    }
-
-   
-private fun askAura(question: String) {
-
-    status = "CONNECTING TO AI..."
-
-    lifecycleScope.launch {
-        try {
-            val answer = withContext(Dispatchers.IO) {
-                AuraApi.ask(question)
-            }
-
-            status = "AURA RESPONDING"
-            speak(answer)
-
-        } catch (e: Exception) {
-
-            val detail = e.message ?: "Unknown error"
-
-            android.util.Log.e("AURA", "API ERROR", e)
-
-            status = "ERROR: ${detail.take(100)}"
-
-            speak("AURA connection failed. Please check the error on your screen.")
         }
     }
-}
- 
 
-    private fun startListeningService() {
-
-        val intent = Intent(
-            this,
-            AuraListeningService::class.java
+    private fun openAccessibilitySettings() {
+        startActivity(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         )
+    }
 
-        try {
-            ContextCompat.startForegroundService(this, intent)
-            status = "BACKGROUND SERVICE REQUESTED"
-            speak("Background service requested.")
-        } catch (e: Exception) {
-            status = "SERVICE ERROR"
-            speak("Background service could not start.")
-        }
+    private fun speak(message: String) {
+        textToSpeech?.speak(
+            message,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "AURA_RESPONSE"
+        )
     }
 
     override fun onDestroy() {
-        recognizer?.destroy()
-        tts?.shutdown()
+        speechRecognizer?.destroy()
+        textToSpeech?.shutdown()
         super.onDestroy()
     }
 }
@@ -212,166 +234,105 @@ private fun askAura(question: String) {
 private fun AuraScreen(
     status: String,
     onListen: () -> Unit,
-    onStartBackground: () -> Unit
+    onAccessibility: () -> Unit
 ) {
-
-    val infinite = rememberInfiniteTransition(label = "reactor")
-
-    val pulse by infinite.animateFloat(
-        0.82f,
-        1.08f,
-        infiniteRepeatable(
-            tween(1500, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
+    val background = Color(0xFF030811)
+    val blue = Color(0xFF28BFFF)
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            background = DeepBlack,
-            surface = Color(0xFF091522),
-            primary = Neon,
-            onBackground = Color.White
+            primary = blue,
+            background = background,
+            surface = Color(0xFF0B1725)
         )
     ) {
-
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(DeepBlack)
-                .padding(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = background
         ) {
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(
-                    "A U R A",
-                    color = Neon,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 9.sp
+                    text = "A U R A",
+                    color = blue,
+                    fontSize = 32.sp
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Text(
-                    "PERSONAL INTELLIGENCE SYSTEM",
-                    color = Silver,
-                    fontSize = 10.sp,
-                    letterSpacing = 2.sp
+                    text = "PERSONAL AI COMMAND SYSTEM",
+                    color = Color.LightGray,
+                    fontSize = 11.sp
                 )
-            }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(modifier = Modifier.height(42.dp))
 
-                Canvas(Modifier.size(250.dp)) {
-
-                    val c = center
-                    val base = size.minDimension / 2
-
-                    for (i in 0..4) {
-
-                        val radius =
-                            base * (0.34f + i * 0.13f) * pulse
-
-                        drawCircle(
-                            Neon.copy(alpha = 0.18f + i * 0.09f),
-                            radius,
-                            c,
-                            style = Stroke(
-                                width = if (i == 4) {
-                                    2.dp.toPx()
-                                } else {
-                                    1.dp.toPx()
-                                }
-                            )
-                        )
-                    }
-
+                Canvas(modifier = Modifier.size(220.dp)) {
                     drawCircle(
-                        Neon.copy(alpha = 0.13f),
-                        base * 0.29f,
-                        c
+                        color = blue.copy(alpha = 0.12f),
+                        radius = size.minDimension * 0.48f
                     )
 
                     drawCircle(
-                        Neon,
-                        base * 0.22f,
-                        c,
-                        style = Stroke(3.dp.toPx())
+                        color = blue,
+                        radius = size.minDimension * 0.43f,
+                        style = Stroke(width = 3.dp.toPx())
                     )
 
                     drawCircle(
-                        Color.White.copy(alpha = 0.8f),
-                        base * 0.07f,
-                        c
+                        color = Color(0xFFB8E9FF),
+                        radius = size.minDimension * 0.29f,
+                        style = Stroke(width = 2.dp.toPx())
                     )
 
-                    for (i in 0 until 12) {
-
-                        val angle =
-                            Math.toRadians((i * 30).toDouble())
-
-                        val p1 = Offset(
-                            c.x + (base * 0.79f *
-                                kotlin.math.cos(angle)).toFloat(),
-                            c.y + (base * 0.79f *
-                                kotlin.math.sin(angle)).toFloat()
-                        )
-
-                        val p2 = Offset(
-                            c.x + (base * 0.92f *
-                                kotlin.math.cos(angle)).toFloat(),
-                            c.y + (base * 0.92f *
-                                kotlin.math.sin(angle)).toFloat()
-                        )
-
-                        drawLine(
-                            Silver.copy(alpha = 0.75f),
-                            p1,
-                            p2,
-                            2.dp.toPx(),
-                            StrokeCap.Round
-                        )
-                    }
+                    drawCircle(
+                        color = blue.copy(alpha = 0.7f),
+                        radius = size.minDimension * 0.14f
+                    )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(36.dp))
 
                 Text(
-                    status,
-                    color = Neon,
-                    letterSpacing = 3.sp,
-                    fontSize = 12.sp
+                    text = status,
+                    color = blue,
+                    fontSize = 13.sp
                 )
-            }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+                Spacer(modifier = Modifier.height(30.dp))
 
                 Button(
                     onClick = onListen,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF087FC0)
+                    )
                 ) {
-                    Text("TAP TO SPEAK")
+                    Text("TALK TO AURA")
                 }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedButton(
-                    onClick = onStartBackground,
+                    onClick = onAccessibility,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        "ENABLE BACKGROUND SERVICE",
-                        color = Silver
-                    )
+                    Text("ENABLE PHONE CONTROL")
                 }
 
+                Spacer(modifier = Modifier.height(22.dp))
+
                 Text(
-                    "AURA AI • VOICE INTERACTION",
-                    color = Silver,
+                    text = "VOICE • INTELLIGENCE • CONTROL",
+                    color = Color.Gray,
                     fontSize = 10.sp
                 )
             }
