@@ -1,15 +1,30 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Internet and AI -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Voice recognition -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Flashlight and camera -->
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- Background listening service -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <!-- Notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Keep listening service awake -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Find installed apps -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
+    <!-- Optional flashlight hardware -->
     <uses-feature
         android:name="android.hardware.camera.flash"
         android:required="false" />
@@ -20,6 +35,7 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
 
+        <!-- Main AURA screen -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -31,11 +47,15 @@
 
         </activity>
 
+        <!-- Background voice listening -->
         <service
             android:name=".AuraListeningService"
             android:exported="false"
+            android:enabled="true"
+            android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Android accessibility control -->
         <service
             android:name=".AuraAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
@@ -51,6 +71,7 @@
 
         </service>
 
+        <!-- AURA home screen widget -->
         <receiver
             android:name=".AuraWidgetProvider"
             android:exported="true">
@@ -66,4 +87,5 @@
         </receiver>
 
     </application>
+
 </manifest>
