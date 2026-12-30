@@ -31,8 +31,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build AURA Debug APK
-        run: gradle :app:assembleDebug
-          -PAURA_OPENAI_API_KEY="${{ secrets.AURA_OPENAI_API_KEY }}"
+        run: gradle :app:assembleDebug -PAURA_OPENAI_API_KEY="${{ secrets.AURA_OPENAI_API_KEY }}"
 
       - name: Upload AURA APK
         uses: actions/upload-artifact@v4
