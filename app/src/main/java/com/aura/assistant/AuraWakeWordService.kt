@@ -8,9 +8,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.AudioFormat
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -39,7 +39,7 @@ class AuraWakeWordService : Service() {
         }
 
         if (detector != null) {
-            Log.i(TAG, "Wake service is already running")
+            Log.i(TAG, "Wake service already running")
             return START_NOT_STICKY
         }
 
@@ -58,11 +58,9 @@ class AuraWakeWordService : Service() {
                 createNotification("Checking microphone...")
             )
 
-            Log.i(TAG, "Checking microphone access")
+            Log.i(TAG, "Checking microphone")
 
-            val microphoneWorks = testMicrophone()
-
-            if (!microphoneWorks) {
+            if (!testMicrophone()) {
                 Log.e(TAG, "Microphone test failed")
                 updateNotification("Microphone test failed")
                 stopSelf()
@@ -80,7 +78,7 @@ class AuraWakeWordService : Service() {
                 .build()
 
             updateNotification(
-                "Wake detector started. Say Hey Jarvis."
+                "Wake detector starting..."
             )
 
             Log.i(TAG, "Starting Hey Jarvis detector")
@@ -106,12 +104,16 @@ class AuraWakeWordService : Service() {
                     this,
                     MainActivity::class.java
                 ).apply {
-                    flags =
+                    addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    )
 
-                    putExtra("AURA_START_LISTENING", true)
+                    putExtra(
+                        "AURA_START_LISTENING",
+                        true
+                    )
                 }
 
                 try {
@@ -124,16 +126,13 @@ class AuraWakeWordService : Service() {
                 stopSelf()
             }
 
-            Log.i(
-                TAG,
-                "Detector start method returned"
-            )
+            Log.i(TAG, "Detector start method returned")
 
         } catch (e: Exception) {
             Log.e(TAG, "Wake service startup failed", e)
 
             stopDetector()
-            updateNotification("Wake detector failed to start")
+            updateNotification("Wake detector failed")
             stopSelf()
         }
 
@@ -176,7 +175,7 @@ class AuraWakeWordService : Service() {
             if (recorder.recordingState !=
                 AudioRecord.RECORDSTATE_RECORDING
             ) {
-                Log.e(TAG, "Microphone did not enter recording state")
+                Log.e(TAG, "Microphone did not start recording")
                 return false
             }
 
@@ -189,7 +188,7 @@ class AuraWakeWordService : Service() {
                 AudioRecord.READ_BLOCKING
             )
 
-            Log.i(TAG, "Microphone test read result: $result")
+            Log.i(TAG, "Microphone read result: $result")
 
             return result > 0
 
@@ -264,9 +263,10 @@ class AuraWakeWordService : Service() {
             this,
             MainActivity::class.java
         ).apply {
-            flags =
+            addFlags(
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
         }
 
         val pendingIntent = PendingIntent.getActivity(
