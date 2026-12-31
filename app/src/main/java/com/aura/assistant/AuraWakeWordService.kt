@@ -33,13 +33,14 @@ class AuraWakeWordService : Service() {
     ): Int {
 
         if (intent?.action == ACTION_STOP) {
+            sendStatus("WAKE SERVICE STOPPED")
             stopDetector()
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (detector != null) {
-            Log.i(TAG, "Wake service already running")
+            sendStatus("WAKE MODEL START REQUESTED")
             return START_NOT_STICKY
         }
 
@@ -47,7 +48,7 @@ class AuraWakeWordService : Service() {
                 android.Manifest.permission.RECORD_AUDIO
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            Log.e(TAG, "Microphone permission missing")
+            sendStatus("MICROPHONE PERMISSION MISSING")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -58,16 +59,15 @@ class AuraWakeWordService : Service() {
                 createNotification("Checking microphone...")
             )
 
-            Log.i(TAG, "Checking microphone")
+            sendStatus("CHECKING MICROPHONE...")
 
             if (!testMicrophone()) {
-                Log.e(TAG, "Microphone test failed")
-                updateNotification("Microphone test failed")
+                sendStatus("MICROPHONE TEST FAILED")
                 stopSelf()
                 return START_NOT_STICKY
             }
 
-            Log.i(TAG, "Microphone test successful")
+            sendStatus("MICROPHONE OK - STARTING MODEL...")
 
             detected = false
 
@@ -77,26 +77,19 @@ class AuraWakeWordService : Service() {
                 .setDebounceMs(2500L)
                 .build()
 
-            updateNotification(
-                "Wake detector starting..."
-            )
+            sendStatus("WAKE MODEL START REQUESTED")
 
-            Log.i(TAG, "Starting Hey Jarvis detector")
+            Log.i(TAG, "Calling detector.start()")
 
             detector?.start { score ->
 
-                if (detected) {
-                    return@start
-                }
+                if (detected) return@start
 
                 detected = true
 
-                Log.i(
-                    TAG,
-                    "HEY JARVIS DETECTED. Score: $score"
-                )
+                Log.i(TAG, "HEY JARVIS DETECTED: $score")
 
-                updateNotification("Hey Jarvis detected!")
+                sendStatus("HEY JARVIS DETECTED!")
 
                 stopDetector()
 
@@ -109,38 +102,45 @@ class AuraWakeWordService : Service() {
                             Intent.FLAG_ACTIVITY_SINGLE_TOP or
                             Intent.FLAG_ACTIVITY_CLEAR_TOP
                     )
-
-                    putExtra(
-                        "AURA_START_LISTENING",
-                        true
-                    )
+                    putExtra("AURA_START_LISTENING", true)
                 }
 
                 try {
                     startActivity(launchIntent)
-                    Log.i(TAG, "AURA launch requested")
                 } catch (e: Exception) {
                     Log.e(TAG, "Could not open AURA", e)
+                    sendStatus("COULD NOT OPEN AURA")
                 }
 
                 stopSelf()
             }
 
-            Log.i(TAG, "Detector start method returned")
+            Log.i(TAG, "Detector start() returned")
 
         } catch (e: Exception) {
             Log.e(TAG, "Wake service startup failed", e)
-
             stopDetector()
-            updateNotification("Wake detector failed")
+            sendStatus("WAKE START FAILED: ${e.message ?: "UNKNOWN ERROR"}")
             stopSelf()
         }
 
         return START_NOT_STICKY
     }
 
-    private fun testMicrophone(): Boolean {
+    private fun sendStatus(message: String) {
+        Log.i(TAG, message)
 
+        updateNotification(message)
+
+        val statusIntent = Intent(ACTION_STATUS).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_STATUS, message)
+        }
+
+        sendBroadcast(statusIntent)
+    }
+
+    private fun testMicrophone(): Boolean {
         var recorder: AudioRecord? = null
 
         try {
@@ -238,7 +238,6 @@ class AuraWakeWordService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "AURA Voice Wake",
@@ -248,17 +247,12 @@ class AuraWakeWordService : Service() {
             channel.description =
                 "Keeps AURA ready for the Hey Jarvis wake phrase"
 
-            val manager =
-                getSystemService(NotificationManager::class.java)
-
-            manager.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
         }
     }
 
-    private fun createNotification(
-        message: String
-    ): Notification {
-
+    private fun createNotification(message: String): Notification {
         val openIntent = Intent(
             this,
             MainActivity::class.java
@@ -299,15 +293,18 @@ class AuraWakeWordService : Service() {
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? {
-        return null
-    }
+    override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
         private const val TAG = "AURA_WAKE"
 
         const val ACTION_STOP =
             "com.aura.assistant.STOP_WAKE"
+
+        const val ACTION_STATUS =
+            "com.aura.assistant.WAKE_STATUS"
+
+        const val EXTRA_STATUS = "wake_status"
 
         const val NOTIFICATION_ID = 8201
 
