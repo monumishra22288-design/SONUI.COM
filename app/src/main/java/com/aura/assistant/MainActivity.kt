@@ -2,12 +2,13 @@
 package com.aura.assistant
 
 import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -49,40 +51,46 @@ import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        private const val TAG = "AURA"
+        private const val PREFS = "aura_preferences"
+        private const val KEY_WAKE_ENABLED = "wake_mode_enabled"
+        private const val EXTRA_WAKE_LISTENING = "AURA_START_LISTENING"
+        private const val REARM_DELAY = 1200L
+    }
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
+
     private var listening = false
+    private var ttsReady = false
+    private var wakeModeEnabled = false
+    private var pendingFloating = false
+    private var speechSession = 0
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var status by mutableStateOf("SYSTEM STANDBY")
-    private var pendingFloating = false
 
-    // RECEIVE STATUS FROM HEY JARVIS SERVICE
+    private val preferences by lazy {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
 
     private val wakeStatusReceiver = object : BroadcastReceiver() {
-
-        override fun onReceive(
-            context: Context?,
-            intent: Intent?
-        ) {
+        override fun onReceive(context: Context?, intent: Intent?) {
             val message = intent?.getStringExtra(
                 AuraWakeWordService.EXTRA_STATUS
             ) ?: return
 
             Log.i("AURA_WAKE", "Service status: $message")
-
             status = message
         }
     }
-
-    // MICROPHONE PERMISSIONS
 
     private val wakeMicPermissionLauncher =
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-
             if (granted) {
                 startWakeWordService()
             } else {
@@ -94,11 +102,11 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-
             if (granted) {
                 startListening()
             } else {
                 status = "MICROPHONE PERMISSION DENIED"
+                rearmWakeWord()
             }
         }
 
@@ -106,34 +114,74 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-
             if (granted) {
-                speak("Camera permission granted. Please repeat your command.")
                 status = "CAMERA PERMISSION GRANTED"
+                speak("Camera permission granted. Please repeat your command.")
             } else {
                 status = "CAMERA PERMISSION DENIED"
                 speak("Camera permission is required for flashlight control.")
             }
         }
 
-    // ACTIVITY CREATED
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        textToSpeech = TextToSpeech(this) { result ->
+        wakeModeEnabled = preferences.getBoolean(
+            KEY_WAKE_ENABLED,
+            false
+        )
 
+        if (wakeModeEnabled) {
+            status = "WAKE MODE SAVED - TAP ACTIVATE"
+        }
+
+        textToSpeech = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) {
 
                 val languageResult =
                     textToSpeech?.setLanguage(Locale.US)
 
-                if (
-                    languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    Log.e("AURA_TTS", "English voice unavailable")
+                ttsReady =
+                    languageResult != TextToSpeech.LANG_MISSING_DATA &&
+                    languageResult != TextToSpeech.LANG_NOT_SUPPORTED
+
+                if (ttsReady) {
+                    textToSpeech?.setOnUtteranceProgressListener(
+                        object : UtteranceProgressListener() {
+
+                            override fun onStart(utteranceId: String?) {
+                                if (utteranceId == "AURA_RESPONSE") {
+                                    runOnUiThread {
+                                        status = "AURA SPEAKING..."
+                                    }
+                                }
+                            }
+
+                            override fun onDone(utteranceId: String?) {
+                                if (utteranceId == "AURA_RESPONSE") {
+                                    runOnUiThread {
+                                        status = "HEY JARVIS STANDBY ACTIVE"
+                                        rearmWakeWord()
+                                    }
+                                }
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                if (utteranceId == "AURA_RESPONSE") {
+                                    runOnUiThread {
+                                        status = "VOICE RESPONSE ERROR"
+                                        rearmWakeWord()
+                                    }
+                                }
+                            }
+                        }
+                    )
+                } else {
+                    Log.e(TAG, "English TTS voice unavailable")
                 }
+            } else {
+                Log.e(TAG, "TTS initialization failed")
             }
         }
 
@@ -143,12 +191,13 @@ class MainActivity : ComponentActivity() {
                 onListen = { startListening() },
                 onAccessibility = { openAccessibilitySettings() },
                 onFloating = { enableFloatingAura() },
-                onWake = { startWakeWordService() }
+                onWake = { startWakeWordService() },
+                onStopWake = { stopWakeMode() }
             )
         }
-    }
 
-    // REGISTER WAKE STATUS RECEIVER
+        handleWakeIntent(intent)
+    }
 
     override fun onStart() {
         super.onStart()
@@ -158,34 +207,26 @@ class MainActivity : ComponentActivity() {
         )
 
         try {
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-
+            if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(
                     wakeStatusReceiver,
                     filter,
                     Context.RECEIVER_NOT_EXPORTED
                 )
-
             } else {
-
                 @Suppress("DEPRECATION")
-                registerReceiver(
-                    wakeStatusReceiver,
-                    filter
-                )
+                registerReceiver(wakeStatusReceiver, filter)
             }
-
         } catch (e: Exception) {
-            Log.e("AURA_WAKE", "Receiver registration failed", e)
+            Log.e(TAG, "Receiver registration failed", e)
         }
     }
 
     override fun onStop() {
-
         try {
             unregisterReceiver(wakeStatusReceiver)
         } catch (e: Exception) {
-            Log.e("AURA_WAKE", "Receiver cleanup error", e)
+            Log.e(TAG, "Receiver cleanup error", e)
         }
 
         super.onStop()
@@ -193,7 +234,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-
         setIntent(intent)
         handleWakeIntent(intent)
     }
@@ -212,26 +252,22 @@ class MainActivity : ComponentActivity() {
         handleWakeIntent(intent)
     }
 
-    // HANDLE HEY JARVIS DETECTION
-
     private fun handleWakeIntent(source: Intent?) {
-
         if (
             source?.getBooleanExtra(
-                "AURA_START_LISTENING",
+                EXTRA_WAKE_LISTENING,
                 false
             ) == true
         ) {
+            source.removeExtra(EXTRA_WAKE_LISTENING)
 
-            source.removeExtra("AURA_START_LISTENING")
-
-            window.decorView.post {
+            mainHandler.postDelayed({
                 startListening()
-            }
+            }, 350L)
         }
     }
 
-    // HEY JARVIS WAKE SERVICE
+    // START CONTINUOUS WAKE MODE
 
     private fun startWakeWordService() {
 
@@ -239,24 +275,24 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-
             status = "MICROPHONE PERMISSION REQUIRED"
-
             wakeMicPermissionLauncher.launch(
                 Manifest.permission.RECORD_AUDIO
             )
-
             return
         }
-
-        // Release speech recognition before wake listening.
 
         stopListening()
 
         try {
-
             speechRecognizer?.destroy()
             speechRecognizer = null
+
+            wakeModeEnabled = true
+
+            preferences.edit()
+                .putBoolean(KEY_WAKE_ENABLED, true)
+                .apply()
 
             status = "STARTING HEY JARVIS..."
 
@@ -265,30 +301,108 @@ class MainActivity : ComponentActivity() {
                 AuraWakeWordService::class.java
             )
 
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 26) {
                 startForegroundService(serviceIntent)
             } else {
                 startService(serviceIntent)
             }
 
         } catch (e: Exception) {
-
-            Log.e("AURA_WAKE", "Could not start wake service", e)
-
+            Log.e(TAG, "Could not start wake service", e)
             status = "WAKE SERVICE FAILED"
         }
+    }
+
+    private fun pauseWakeWord() {
+        if (!wakeModeEnabled) return
+
+        try {
+            val intent = Intent(
+                this,
+                AuraWakeWordService::class.java
+            ).apply {
+                action = AuraWakeWordService.ACTION_PAUSE
+            }
+
+            startService(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not pause wake service", e)
+        }
+    }
+
+    private fun rearmWakeWord() {
+        if (!wakeModeEnabled) return
+
+        mainHandler.removeCallbacksAndMessages(
+            REARM_TOKEN
+        )
+
+        mainHandler.postAtTime(
+            {
+                if (wakeModeEnabled && !listening) {
+                    try {
+                        val intent = Intent(
+                            this,
+                            AuraWakeWordService::class.java
+                        ).apply {
+                            action = AuraWakeWordService.ACTION_REARM
+                        }
+
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+
+                        status = "HEY JARVIS STANDBY ACTIVE"
+
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Wake rearm failed", e)
+                        status = "WAKE RESTART FAILED"
+                    }
+                }
+            },
+            REARM_TOKEN,
+            android.os.SystemClock.uptimeMillis() + REARM_DELAY
+        )
+    }
+
+    private val REARM_TOKEN = Any()
+
+    private fun stopWakeMode() {
+        wakeModeEnabled = false
+
+        preferences.edit()
+            .putBoolean(KEY_WAKE_ENABLED, false)
+            .apply()
+
+        mainHandler.removeCallbacksAndMessages(REARM_TOKEN)
+
+        try {
+            val intent = Intent(
+                this,
+                AuraWakeWordService::class.java
+            ).apply {
+                action = AuraWakeWordService.ACTION_STOP
+            }
+
+            startService(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not stop wake service", e)
+            stopService(
+                Intent(this, AuraWakeWordService::class.java)
+            )
+        }
+
+        status = "WAKE MODE OFF"
     }
 
     // FLOATING AURA
 
     private fun enableFloatingAura() {
-
         if (Settings.canDrawOverlays(this)) {
-
             startFloatingService()
-
         } else {
-
             pendingFloating = true
 
             val overlayIntent = Intent(
@@ -301,15 +415,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startFloatingService() {
-
         try {
-
             val serviceIntent = Intent(
                 this,
                 AuraFloatingService::class.java
             )
 
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 26) {
                 startForegroundService(serviceIntent)
             } else {
                 startService(serviceIntent)
@@ -318,9 +430,7 @@ class MainActivity : ComponentActivity() {
             status = "FLOATING AURA ACTIVE"
 
         } catch (e: Exception) {
-
-            Log.e("AURA", "Floating service error", e)
-
+            Log.e(TAG, "Floating service error", e)
             status = "COULD NOT START FLOATING AURA"
         }
     }
@@ -333,68 +443,57 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-
             status = "MICROPHONE PERMISSION REQUIRED"
-
             speechMicPermissionLauncher.launch(
                 Manifest.permission.RECORD_AUDIO
             )
-
             return
         }
 
-        // Stop wake-word service so it releases the microphone.
+        mainHandler.removeCallbacksAndMessages(REARM_TOKEN)
 
-        try {
-
-            stopService(
-                Intent(this, AuraWakeWordService::class.java)
-            )
-
-        } catch (e: Exception) {
-
-            Log.e("AURA_WAKE", "Could not stop wake service", e)
-        }
+        // Pause wake detection but keep its foreground service alive.
+        pauseWakeWord()
 
         stopListening()
+
+        speechSession++
+        val thisSession = speechSession
 
         status = "PREPARING MICROPHONE..."
 
         mainHandler.postDelayed({
-            startSpeechRecognition()
-        }, 600L)
+            if (thisSession == speechSession) {
+                startSpeechRecognition(thisSession)
+            }
+        }, 650L)
     }
 
-    private fun startSpeechRecognition() {
+    private fun startSpeechRecognition(session: Int) {
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-
             status = "VOICE RECOGNITION UNAVAILABLE"
-
             speak("Voice recognition is unavailable.")
-
             return
         }
 
         status = "ACTIVATING..."
 
         try {
-
             speechRecognizer?.destroy()
-            speechRecognizer = null
-
-            speechRecognizer =
-                SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
 
             speechRecognizer?.setRecognitionListener(
                 object : RecognitionListener {
 
                     override fun onReadyForSpeech(params: Bundle?) {
+                        if (session != speechSession) return
                         listening = true
                         status = "LISTENING..."
                     }
 
                     override fun onBeginningOfSpeech() {
+                        if (session != speechSession) return
                         status = "HEARING YOUR VOICE..."
                     }
 
@@ -403,20 +502,18 @@ class MainActivity : ComponentActivity() {
                     override fun onBufferReceived(buffer: ByteArray?) {}
 
                     override fun onEndOfSpeech() {
+                        if (session != speechSession) return
                         status = "PROCESSING..."
                     }
 
                     override fun onError(error: Int) {
+                        if (session != speechSession) return
 
                         listening = false
 
-                        Log.e(
-                            "AURA_VOICE",
-                            "Speech error: $error"
-                        )
+                        Log.e(TAG, "Speech error: $error")
 
                         status = when (error) {
-
                             SpeechRecognizer.ERROR_NO_MATCH ->
                                 "NO MATCH - SPEAK CLEARLY"
 
@@ -441,12 +538,15 @@ class MainActivity : ComponentActivity() {
                             SpeechRecognizer.ERROR_SERVER ->
                                 "VOICE SERVER ERROR"
 
-                            else ->
-                                "VOICE ERROR: $error"
+                            else -> "VOICE ERROR: $error"
                         }
+
+                        // Return to wake mode if recognition fails.
+                        rearmWakeWord()
                     }
 
                     override fun onResults(results: Bundle?) {
+                        if (session != speechSession) return
 
                         listening = false
 
@@ -459,10 +559,12 @@ class MainActivity : ComponentActivity() {
                             handleCommand(command)
                         } else {
                             status = "NO COMMAND DETECTED"
+                            rearmWakeWord()
                         }
                     }
 
                     override fun onPartialResults(results: Bundle?) {
+                        if (session != speechSession) return
 
                         val partial =
                             results?.getStringArrayList(
@@ -517,37 +619,39 @@ class MainActivity : ComponentActivity() {
 
                 putExtra(
                     RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    2500L
+                    3000L
                 )
 
                 putExtra(
                     RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    1500L
+                    2000L
+                )
+
+                putExtra(
+                    RecognizerIntent.EXTRA_CALLING_PACKAGE,
+                    packageName
                 )
             }
 
             listening = true
-
             speechRecognizer?.startListening(speechIntent)
 
         } catch (e: Exception) {
-
             listening = false
-
-            Log.e("AURA", "Listening error", e)
+            Log.e(TAG, "Listening error", e)
 
             status = "LISTENING ERROR"
-
             speak("I couldn't start listening.")
         }
     }
 
     private fun stopListening() {
+        speechSession++
 
         try {
             speechRecognizer?.cancel()
         } catch (e: Exception) {
-            Log.e("AURA", "Cancel listening error", e)
+            Log.e(TAG, "Cancel listening error", e)
         }
 
         listening = false
@@ -566,46 +670,36 @@ class MainActivity : ComponentActivity() {
             lower.contains("flashlight") ||
             lower.contains("torch")
         ) {
-
             if (
                 checkSelfPermission(Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED
             ) {
-
                 status = "CAMERA PERMISSION REQUIRED"
 
                 cameraPermissionLauncher.launch(
                     Manifest.permission.CAMERA
                 )
-
                 return
             }
         }
 
         try {
-
             val action = AuraCommandEngine.execute(
                 this,
                 command
             )
 
             if (action != null) {
-
                 status = "AURA ACTION: $action"
-
                 speak(action)
-
                 return
             }
 
         } catch (e: Exception) {
-
-            Log.e("AURA", "Command error", e)
+            Log.e(TAG, "Command error", e)
 
             status = "PHONE COMMAND ERROR"
-
             speak("I couldn't complete that phone command.")
-
             return
         }
 
@@ -619,20 +713,16 @@ class MainActivity : ComponentActivity() {
         status = "CONNECTING TO GEMINI..."
 
         lifecycleScope.launch {
-
             try {
-
                 val answer = withContext(Dispatchers.IO) {
                     AuraApi.ask(question)
                 }
 
                 status = "AURA RESPONDING"
-
                 speak(answer)
 
             } catch (e: Exception) {
-
-                Log.e("AURA", "API error", e)
+                Log.e(TAG, "API error", e)
 
                 status = "AI CONNECTION ERROR"
 
@@ -646,7 +736,6 @@ class MainActivity : ComponentActivity() {
     // ACCESSIBILITY
 
     private fun openAccessibilitySettings() {
-
         startActivity(
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         )
@@ -655,15 +744,29 @@ class MainActivity : ComponentActivity() {
     // TEXT TO SPEECH
 
     private fun speak(message: String) {
+        if (message.isBlank()) {
+            rearmWakeWord()
+            return
+        }
 
-        if (message.isBlank()) return
+        if (!ttsReady || textToSpeech == null) {
+            Log.e(TAG, "TTS not ready")
+            status = "VOICE OUTPUT UNAVAILABLE"
+            rearmWakeWord()
+            return
+        }
 
-        textToSpeech?.speak(
+        val result = textToSpeech?.speak(
             message,
             TextToSpeech.QUEUE_FLUSH,
             null,
             "AURA_RESPONSE"
         )
+
+        if (result == TextToSpeech.ERROR) {
+            status = "VOICE OUTPUT ERROR"
+            rearmWakeWord()
+        }
     }
 
     // CLEANUP
@@ -673,17 +776,16 @@ class MainActivity : ComponentActivity() {
         mainHandler.removeCallbacksAndMessages(null)
 
         try {
-
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
             speechRecognizer = null
 
             textToSpeech?.stop()
             textToSpeech?.shutdown()
+            textToSpeech = null
 
         } catch (e: Exception) {
-
-            Log.e("AURA", "Cleanup error", e)
+            Log.e(TAG, "Cleanup error", e)
         }
 
         super.onDestroy()
@@ -698,7 +800,8 @@ private fun AuraScreen(
     onListen: () -> Unit,
     onAccessibility: () -> Unit,
     onFloating: () -> Unit,
-    onWake: () -> Unit
+    onWake: () -> Unit,
+    onStopWake: () -> Unit
 ) {
 
     val background = Color(0xFF02050A)
@@ -713,6 +816,7 @@ private fun AuraScreen(
         status == "PROCESSING..." ||
         status == "CONNECTING TO GEMINI..." ||
         status == "AURA RESPONDING" ||
+        status == "AURA SPEAKING..." ||
         status == "HEY JARVIS STANDBY ACTIVE" ||
         status == "STARTING HEY JARVIS..." ||
         status == "CHECKING MICROPHONE..." ||
@@ -752,7 +856,6 @@ private fun AuraScreen(
                 ) {
 
                     Column {
-
                         Text(
                             "A U R A",
                             color = Color(0xFFB8D9EE),
@@ -850,7 +953,6 @@ private fun AuraScreen(
                         containerColor = Color(0xFF075B8B)
                     )
                 ) {
-
                     Text(
                         "◉   TALK TO AURA",
                         fontSize = 15.sp,
@@ -870,11 +972,28 @@ private fun AuraScreen(
                         containerColor = Color(0xFF063D55)
                     )
                 ) {
-
                     Text(
                         "✦   ACTIVATE HEY JARVIS",
                         fontSize = 14.sp,
                         letterSpacing = 1.5.sp
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onStopWake,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = Color(0xFFFF8290)
+                    )
+                ) {
+                    Text(
+                        "■   STOP WAKE MODE",
+                        letterSpacing = 1.sp
                     )
                 }
 
@@ -887,7 +1006,6 @@ private fun AuraScreen(
                         .height(52.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-
                     Text(
                         "ENABLE FLOATING AURA",
                         letterSpacing = 1.sp
@@ -903,7 +1021,6 @@ private fun AuraScreen(
                         .height(52.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-
                     Text(
                         "ENABLE PHONE CONTROL",
                         letterSpacing = 1.sp
@@ -919,26 +1036,24 @@ private fun AuraScreen(
 
                     StatusItem(
                         title = "AI CORE",
-                        value = if (active)
-                            "ACTIVE"
-                        else "STANDBY",
+                        value = if (active) "ACTIVE" else "STANDBY",
                         active = active
                     )
 
                     StatusItem(
                         title = "VOICE",
-                        value = if (
+                        value = when {
                             status == "LISTENING..." ||
                             status == "HEARING YOUR VOICE..." ||
-                            status.startsWith("HEARING:")
-                        ) {
-                            "LISTENING"
-                        } else if (
-                            status == "WAKE MODEL START REQUESTED"
-                        ) {
-                            "WAKE STARTING"
-                        } else {
-                            "READY"
+                            status.startsWith("HEARING:") -> "LISTENING"
+
+                            status == "WAKE MODEL START REQUESTED" ->
+                                "WAKE STARTING"
+
+                            status == "HEY JARVIS STANDBY ACTIVE" ->
+                                "WAKE READY"
+
+                            else -> "READY"
                         },
                         active = active
                     )
@@ -965,7 +1080,6 @@ private fun StatusItem(
     value: String,
     active: Boolean
 ) {
-
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
@@ -1100,13 +1214,9 @@ private fun AuraReactor(active: Boolean) {
 
             drawPath(
                 path = vein,
-                color = blue.copy(
-                    alpha = veinAlpha * 0.35f
-                ),
+                color = blue.copy(alpha = veinAlpha * 0.35f),
                 style = Stroke(
-                    width = if (active)
-                        7.dp.toPx()
-                    else 3.dp.toPx(),
+                    width = if (active) 7.dp.toPx() else 3.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             )
@@ -1115,9 +1225,7 @@ private fun AuraReactor(active: Boolean) {
                 path = vein,
                 color = blue.copy(alpha = veinAlpha),
                 style = Stroke(
-                    width = if (active)
-                        1.8.dp.toPx()
-                    else 0.7.dp.toPx(),
+                    width = if (active) 1.8.dp.toPx() else 0.7.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             )
@@ -1134,9 +1242,7 @@ private fun AuraReactor(active: Boolean) {
 
             drawPath(
                 path = branch,
-                color = blue.copy(
-                    alpha = veinAlpha * 0.8f
-                ),
+                color = blue.copy(alpha = veinAlpha * 0.8f),
                 style = Stroke(
                     width = 1.3.dp.toPx(),
                     cap = StrokeCap.Round
@@ -1154,9 +1260,7 @@ private fun AuraReactor(active: Boolean) {
 
             drawArc(
                 color = blue.copy(
-                    alpha = if (active)
-                        0.9f * pulse
-                    else 0.18f
+                    alpha = if (active) 0.9f * pulse else 0.18f
                 ),
                 startAngle = rotation + i * 90f,
                 sweepAngle = 55f,
