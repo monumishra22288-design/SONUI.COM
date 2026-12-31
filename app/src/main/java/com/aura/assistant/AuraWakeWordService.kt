@@ -21,7 +21,11 @@ import com.openwakeword.OpenWakeWord
 class AuraWakeWordService : Service() {
 
     private var detector: OpenWakeWord? = null
+
+    @Volatile
     private var detected = false
+
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -34,42 +38,61 @@ class AuraWakeWordService : Service() {
         startId: Int
     ): Int {
 
-        if (intent?.action == ACTION_STOP) {
-            sendStatus("WAKE SERVICE STOPPED")
-            stopDetector()
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+
+            ACTION_STOP -> {
+                stopDetector()
+                sendStatus("HEY JARVIS OFF")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            ACTION_PAUSE -> {
+                stopDetector()
+                sendStatus("AURA PROCESSING COMMAND...")
+                return START_STICKY
+            }
+
+            ACTION_REARM -> {
+                if (detector == null) {
+                    startDetector()
+                }
+                return START_STICKY
+            }
         }
 
-        if (detector != null) {
+        startForeground(
+            NOTIFICATION_ID,
+            createNotification("Starting Hey Jarvis...")
+        )
+
+        if (detector == null) {
+            startDetector()
+        } else {
             sendStatus("HEY JARVIS ALREADY RUNNING")
-            return START_NOT_STICKY
         }
 
-        if (checkSelfPermission(
+        return START_STICKY
+    }
+
+    private fun startDetector() {
+
+        if (detector != null) return
+
+        if (
+            checkSelfPermission(
                 android.Manifest.permission.RECORD_AUDIO
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             sendStatus("MICROPHONE PERMISSION MISSING")
             stopSelf()
-            return START_NOT_STICKY
+            return
         }
 
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                createNotification("Checking microphone...")
-            )
 
-            sendStatus("CHECKING MICROPHONE...")
-
-            if (!testMicrophone()) {
-                sendStatus("MICROPHONE TEST FAILED")
-                stopSelf()
-                return START_NOT_STICKY
-            }
-
-            sendStatus("MICROPHONE OK - STARTING MODEL...")
+            sendStatus("STARTING WAKE DETECTION...")
 
             detected = false
 
@@ -81,11 +104,6 @@ class AuraWakeWordService : Service() {
 
             detector = wakeDetector
 
-            sendStatus("WAKE MODEL START REQUESTED")
-
-            Log.i(TAG, "Calling detector.start()")
-
-            // IMPORTANT: Pass both named parameters.
             wakeDetector.start(
                 listener = { score ->
 
@@ -95,12 +113,12 @@ class AuraWakeWordService : Service() {
 
                     Log.i(TAG, "HEY JARVIS DETECTED: $score")
 
-                    sendStatus("HEY JARVIS DETECTED!")
+                    handler.post {
 
-                    // Run cleanup and UI launch on the main thread.
-                    Handler(Looper.getMainLooper()).post {
-
+                        // Release the microphone before speech recognition.
                         stopDetector()
+
+                        sendStatus("HEY JARVIS DETECTED!")
 
                         val launchIntent = Intent(
                             this,
@@ -111,7 +129,10 @@ class AuraWakeWordService : Service() {
                                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                                     Intent.FLAG_ACTIVITY_CLEAR_TOP
                             )
-                            putExtra("AURA_START_LISTENING", true)
+                            putExtra(
+                                "AURA_START_LISTENING",
+                                true
+                            )
                         }
 
                         try {
@@ -121,7 +142,10 @@ class AuraWakeWordService : Service() {
                             sendStatus("COULD NOT OPEN AURA")
                         }
 
-                        stopSelf()
+                        // IMPORTANT:
+                        // Do not call stopSelf().
+                        // MainActivity will request ACTION_REARM
+                        // after finishing the conversation.
                     }
                 },
 
@@ -131,21 +155,39 @@ class AuraWakeWordService : Service() {
                 }
             )
 
-            Log.i(TAG, "Detector start() returned")
+            sendStatus("HEY JARVIS STANDBY ACTIVE")
 
         } catch (e: Exception) {
-            Log.e(TAG, "Wake service startup failed", e)
+
+            Log.e(TAG, "Wake detection failed", e)
+
             stopDetector()
+
             sendStatus(
                 "WAKE START FAILED: ${e.message ?: "UNKNOWN ERROR"}"
             )
-            stopSelf()
+        }
+    }
+
+    private fun stopDetector() {
+
+        try {
+            detector?.stop()
+        } catch (e: Exception) {
+            Log.e(TAG, "Detector stop error", e)
         }
 
-        return START_NOT_STICKY
+        try {
+            detector?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Detector release error", e)
+        }
+
+        detector = null
     }
 
     private fun sendStatus(message: String) {
+
         Log.i(TAG, message)
 
         updateNotification(message)
@@ -158,104 +200,22 @@ class AuraWakeWordService : Service() {
         sendBroadcast(statusIntent)
     }
 
-    private fun testMicrophone(): Boolean {
-        var recorder: AudioRecord? = null
-
-        try {
-            val sampleRate = 16000
-
-            val minimumBuffer = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-
-            if (minimumBuffer <= 0) {
-                Log.e(TAG, "Invalid microphone buffer size")
-                return false
-            }
-
-            recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minimumBuffer, 4096)
-            )
-
-            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord initialization failed")
-                return false
-            }
-
-            recorder.startRecording()
-
-            if (recorder.recordingState !=
-                AudioRecord.RECORDSTATE_RECORDING
-            ) {
-                Log.e(TAG, "Microphone did not start recording")
-                return false
-            }
-
-            val buffer = ShortArray(1600)
-
-            val result = recorder.read(
-                buffer,
-                0,
-                buffer.size,
-                AudioRecord.READ_BLOCKING
-            )
-
-            Log.i(TAG, "Microphone read result: $result")
-
-            return result > 0
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Microphone test error", e)
-            return false
-
-        } finally {
-            try {
-                if (recorder?.recordingState ==
-                    AudioRecord.RECORDSTATE_RECORDING
-                ) {
-                    recorder.stop()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Microphone stop error", e)
-            }
-
-            recorder?.release()
-        }
-    }
-
-    private fun stopDetector() {
-        try {
-            detector?.stop()
-            detector?.release()
-        } catch (e: Exception) {
-            Log.e(TAG, "Detector cleanup error", e)
-        }
-
-        detector = null
-    }
-
     private fun updateNotification(message: String) {
         try {
-            val manager =
-                getSystemService(NotificationManager::class.java)
-
-            manager.notify(
-                NOTIFICATION_ID,
-                createNotification(message)
-            )
+            getSystemService(NotificationManager::class.java)
+                .notify(
+                    NOTIFICATION_ID,
+                    createNotification(message)
+                )
         } catch (e: Exception) {
             Log.e(TAG, "Notification update failed", e)
         }
     }
 
     private fun createNotificationChannel() {
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "AURA Voice Wake",
@@ -263,14 +223,17 @@ class AuraWakeWordService : Service() {
             )
 
             channel.description =
-                "Keeps AURA ready for the Hey Jarvis wake phrase"
+                "Keeps AURA ready for Hey Jarvis"
 
             getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(channel)
         }
     }
 
-    private fun createNotification(message: String): Notification {
+    private fun createNotification(
+        message: String
+    ): Notification {
+
         val openIntent = Intent(
             this,
             MainActivity::class.java
@@ -308,16 +271,24 @@ class AuraWakeWordService : Service() {
 
     override fun onDestroy() {
         stopDetector()
+        handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+
         private const val TAG = "AURA_WAKE"
 
         const val ACTION_STOP =
             "com.aura.assistant.STOP_WAKE"
+
+        const val ACTION_PAUSE =
+            "com.aura.assistant.PAUSE_WAKE"
+
+        const val ACTION_REARM =
+            "com.aura.assistant.REARM_WAKE"
 
         const val ACTION_STATUS =
             "com.aura.assistant.WAKE_STATUS"
