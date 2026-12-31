@@ -12,7 +12,9 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import com.openwakeword.OpenWakeWord
 
@@ -40,7 +42,7 @@ class AuraWakeWordService : Service() {
         }
 
         if (detector != null) {
-            sendStatus("WAKE MODEL START REQUESTED")
+            sendStatus("HEY JARVIS ALREADY RUNNING")
             return START_NOT_STICKY
         }
 
@@ -71,56 +73,72 @@ class AuraWakeWordService : Service() {
 
             detected = false
 
-            detector = OpenWakeWord.Builder(this)
+            val wakeDetector = OpenWakeWord.Builder(this)
                 .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
                 .setThreshold(0.35f)
                 .setDebounceMs(2500L)
                 .build()
 
+            detector = wakeDetector
+
             sendStatus("WAKE MODEL START REQUESTED")
 
             Log.i(TAG, "Calling detector.start()")
 
-            detector?.start { score ->
+            // IMPORTANT: Pass both named parameters.
+            wakeDetector.start(
+                listener = { score ->
 
-                if (detected) return@start
+                    if (detected) return@start
 
-                detected = true
+                    detected = true
 
-                Log.i(TAG, "HEY JARVIS DETECTED: $score")
+                    Log.i(TAG, "HEY JARVIS DETECTED: $score")
 
-                sendStatus("HEY JARVIS DETECTED!")
+                    sendStatus("HEY JARVIS DETECTED!")
 
-                stopDetector()
+                    // Run cleanup and UI launch on the main thread.
+                    Handler(Looper.getMainLooper()).post {
 
-                val launchIntent = Intent(
-                    this,
-                    MainActivity::class.java
-                ).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    )
-                    putExtra("AURA_START_LISTENING", true)
+                        stopDetector()
+
+                        val launchIntent = Intent(
+                            this,
+                            MainActivity::class.java
+                        ).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            )
+                            putExtra("AURA_START_LISTENING", true)
+                        }
+
+                        try {
+                            startActivity(launchIntent)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Could not open AURA", e)
+                            sendStatus("COULD NOT OPEN AURA")
+                        }
+
+                        stopSelf()
+                    }
+                },
+
+                onStatus = { message ->
+                    Log.i(TAG, "OpenWakeWord: $message")
+                    sendStatus(message)
                 }
-
-                try {
-                    startActivity(launchIntent)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Could not open AURA", e)
-                    sendStatus("COULD NOT OPEN AURA")
-                }
-
-                stopSelf()
-            }
+            )
 
             Log.i(TAG, "Detector start() returned")
 
         } catch (e: Exception) {
             Log.e(TAG, "Wake service startup failed", e)
             stopDetector()
-            sendStatus("WAKE START FAILED: ${e.message ?: "UNKNOWN ERROR"}")
+            sendStatus(
+                "WAKE START FAILED: ${e.message ?: "UNKNOWN ERROR"}"
+            )
             stopSelf()
         }
 
