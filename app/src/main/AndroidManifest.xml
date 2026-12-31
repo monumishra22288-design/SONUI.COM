@@ -24,7 +24,7 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
 
-        <!-- Shizuku integration -->
+        <!-- Shizuku provider -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -45,25 +45,21 @@
 
         </activity>
 
-        <!-- Floating AURA bubble -->
         <service
             android:name=".AuraFloatingService"
             android:exported="false" />
 
-        <!-- Existing AURA listening service -->
         <service
             android:name=".AuraListeningService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Offline Hey Jarvis detector -->
         <service
             android:name=".AuraWakeWordService"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Accessibility control -->
         <service
             android:name=".AuraAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
@@ -79,7 +75,6 @@
 
         </service>
 
-        <!-- AURA widget -->
         <receiver
             android:name=".AuraWidgetProvider"
             android:exported="true">
@@ -95,5 +90,4 @@
         </receiver>
 
     </application>
-
 </manifest>
