@@ -7,7 +7,6 @@ plugins {
 
 android {
     namespace = "com.aura.assistant"
-
     compileSdk = 35
 
     defaultConfig {
@@ -52,7 +51,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // AURA modified OpenWakeWord library
-    implementation("com.github.monumishra22288-design.openwakeword-android:openwakeword:main-2de1c1e957-1")
+    implementation("com.github.monumishra22288-design:openwakeword-android:main-2de1c1e957-1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
