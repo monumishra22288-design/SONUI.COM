@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -48,6 +50,8 @@ class MainActivity : ComponentActivity() {
     private var textToSpeech: TextToSpeech? = null
     private var listening = false
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var status by mutableStateOf("SYSTEM STANDBY")
     private var pendingFloating = false
 
@@ -55,16 +59,22 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            if (granted) startWakeWordService()
-            else status = "MICROPHONE PERMISSION DENIED"
+            if (granted) {
+                startWakeWordService()
+            } else {
+                status = "MICROPHONE PERMISSION DENIED"
+            }
         }
 
     private val speechMicPermissionLauncher =
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            if (granted) startListening()
-            else status = "MICROPHONE PERMISSION DENIED"
+            if (granted) {
+                startListening()
+            } else {
+                status = "MICROPHONE PERMISSION DENIED"
+            }
         }
 
     private val cameraPermissionLauncher =
@@ -88,7 +98,8 @@ class MainActivity : ComponentActivity() {
                 val languageResult =
                     textToSpeech?.setLanguage(Locale.US)
 
-                if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                if (
+                    languageResult == TextToSpeech.LANG_MISSING_DATA ||
                     languageResult == TextToSpeech.LANG_NOT_SUPPORTED
                 ) {
                     Log.e("AURA_TTS", "English voice unavailable")
@@ -118,6 +129,7 @@ class MainActivity : ComponentActivity() {
 
         if (pendingFloating) {
             pendingFloating = false
+
             if (Settings.canDrawOverlays(this)) {
                 startFloatingService()
             }
@@ -127,7 +139,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleWakeIntent(source: Intent?) {
-        if (source?.getBooleanExtra("AURA_START_LISTENING", false) == true) {
+        if (
+            source?.getBooleanExtra(
+                "AURA_START_LISTENING",
+                false
+            ) == true
+        ) {
             source.removeExtra("AURA_START_LISTENING")
 
             window.decorView.post {
@@ -136,17 +153,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // HEY JARVIS WAKE SERVICE
+
     private fun startWakeWordService() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
             status = "MICROPHONE PERMISSION REQUIRED"
-            wakeMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            wakeMicPermissionLauncher.launch(
+                Manifest.permission.RECORD_AUDIO
+            )
             return
         }
 
+        // Release speech recognition before starting wake-word listening.
+        stopListening()
+
         try {
-            val serviceIntent = Intent(this, AuraWakeWordService::class.java)
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+
+            val serviceIntent = Intent(
+                this,
+                AuraWakeWordService::class.java
+            )
 
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 startForegroundService(serviceIntent)
@@ -154,29 +186,38 @@ class MainActivity : ComponentActivity() {
                 startService(serviceIntent)
             }
 
-            status = "HEY JARVIS STANDBY ACTIVE"
+            status = "STARTING HEY JARVIS..."
+
         } catch (e: Exception) {
             Log.e("AURA_WAKE", "Could not start wake service", e)
             status = "WAKE SERVICE FAILED"
         }
     }
 
+    // FLOATING AURA
+
     private fun enableFloatingAura() {
+
         if (Settings.canDrawOverlays(this)) {
             startFloatingService()
         } else {
             pendingFloating = true
+
             val overlayIntent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
             )
+
             startActivity(overlayIntent)
         }
     }
 
     private fun startFloatingService() {
         try {
-            val serviceIntent = Intent(this, AuraFloatingService::class.java)
+            val serviceIntent = Intent(
+                this,
+                AuraFloatingService::class.java
+            )
 
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 startForegroundService(serviceIntent)
@@ -185,6 +226,7 @@ class MainActivity : ComponentActivity() {
             }
 
             status = "FLOATING AURA ACTIVE"
+
         } catch (e: Exception) {
             Log.e("AURA", "Floating service error", e)
             status = "COULD NOT START FLOATING AURA"
@@ -195,17 +237,37 @@ class MainActivity : ComponentActivity() {
 
     private fun startListening() {
 
-        if (listening) {
-            stopListening()
-        }
-
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
             status = "MICROPHONE PERMISSION REQUIRED"
-            speechMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            speechMicPermissionLauncher.launch(
+                Manifest.permission.RECORD_AUDIO
+            )
             return
         }
+
+        // Stop wake-word service so it releases the microphone.
+        try {
+            stopService(
+                Intent(this, AuraWakeWordService::class.java)
+            )
+        } catch (e: Exception) {
+            Log.e("AURA_WAKE", "Could not stop wake service", e)
+        }
+
+        stopListening()
+
+        status = "PREPARING MICROPHONE..."
+
+        // Give Android time to release the microphone.
+        mainHandler.postDelayed({
+            startSpeechRecognition()
+        }, 600L)
+    }
+
+    private fun startSpeechRecognition() {
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             status = "VOICE RECOGNITION UNAVAILABLE"
@@ -219,7 +281,8 @@ class MainActivity : ComponentActivity() {
             speechRecognizer?.destroy()
             speechRecognizer = null
 
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer =
+                SpeechRecognizer.createSpeechRecognizer(this)
 
             speechRecognizer?.setRecognitionListener(
                 object : RecognitionListener {
@@ -244,25 +307,36 @@ class MainActivity : ComponentActivity() {
                     override fun onError(error: Int) {
                         listening = false
 
-                        Log.e("AURA_VOICE", "Speech error: $error")
+                        Log.e(
+                            "AURA_VOICE",
+                            "Speech error: $error"
+                        )
 
                         status = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH ->
                                 "NO MATCH - SPEAK CLEARLY"
+
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                                 "NO SPEECH DETECTED"
+
                             SpeechRecognizer.ERROR_AUDIO ->
                                 "AUDIO RECORDING ERROR"
+
                             SpeechRecognizer.ERROR_NETWORK ->
                                 "NETWORK ERROR"
+
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                                 "NETWORK TIMEOUT"
+
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
                                 "VOICE SERVICE BUSY"
+
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                                 "MICROPHONE PERMISSION ERROR"
+
                             SpeechRecognizer.ERROR_SERVER ->
                                 "VOICE SERVER ERROR"
+
                             else ->
                                 "VOICE ERROR: $error"
                         }
@@ -271,9 +345,10 @@ class MainActivity : ComponentActivity() {
                     override fun onResults(results: Bundle?) {
                         listening = false
 
-                        val command = results?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )?.firstOrNull()
+                        val command =
+                            results?.getStringArrayList(
+                                SpeechRecognizer.RESULTS_RECOGNITION
+                            )?.firstOrNull()
 
                         if (!command.isNullOrBlank()) {
                             handleCommand(command)
@@ -283,16 +358,20 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun onPartialResults(results: Bundle?) {
-                        val partial = results?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )?.firstOrNull()
+                        val partial =
+                            results?.getStringArrayList(
+                                SpeechRecognizer.RESULTS_RECOGNITION
+                            )?.firstOrNull()
 
                         if (!partial.isNullOrBlank()) {
                             status = "HEARING: $partial"
                         }
                     }
 
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                    override fun onEvent(
+                        eventType: Int,
+                        params: Bundle?
+                    ) {}
                 }
             )
 
@@ -346,49 +425,67 @@ class MainActivity : ComponentActivity() {
 
         } catch (e: Exception) {
             listening = false
+
             Log.e("AURA", "Listening error", e)
+
             status = "LISTENING ERROR"
             speak("I couldn't start listening.")
         }
     }
 
     private fun stopListening() {
+
         try {
             speechRecognizer?.cancel()
         } catch (e: Exception) {
             Log.e("AURA", "Cancel listening error", e)
         }
+
         listening = false
     }
 
     // COMMAND ENGINE
 
     private fun handleCommand(rawCommand: String) {
+
         status = "COMMAND: $rawCommand"
 
         val command = rawCommand.trim()
         val lower = command.lowercase(Locale.ROOT)
 
-        if (lower.contains("flashlight") || lower.contains("torch")) {
-            if (checkSelfPermission(Manifest.permission.CAMERA)
+        if (
+            lower.contains("flashlight") ||
+            lower.contains("torch")
+        ) {
+            if (
+                checkSelfPermission(Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED
             ) {
                 status = "CAMERA PERMISSION REQUIRED"
-                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+
+                cameraPermissionLauncher.launch(
+                    Manifest.permission.CAMERA
+                )
+
                 return
             }
         }
 
         try {
-            val action = AuraCommandEngine.execute(this, command)
+            val action = AuraCommandEngine.execute(
+                this,
+                command
+            )
 
             if (action != null) {
                 status = "AURA ACTION: $action"
                 speak(action)
                 return
             }
+
         } catch (e: Exception) {
             Log.e("AURA", "Command error", e)
+
             status = "PHONE COMMAND ERROR"
             speak("I couldn't complete that phone command.")
             return
@@ -400,6 +497,7 @@ class MainActivity : ComponentActivity() {
     // GEMINI AI
 
     private fun askAura(question: String) {
+
         status = "CONNECTING TO GEMINI..."
 
         lifecycleScope.launch {
@@ -413,15 +511,25 @@ class MainActivity : ComponentActivity() {
 
             } catch (e: Exception) {
                 Log.e("AURA", "API error", e)
+
                 status = "AI CONNECTION ERROR"
-                speak("Sorry, I couldn't connect to my AI service.")
+
+                speak(
+                    "Sorry, I couldn't connect to my AI service."
+                )
             }
         }
     }
 
+    // ACCESSIBILITY
+
     private fun openAccessibilitySettings() {
-        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        startActivity(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        )
     }
+
+    // TEXT TO SPEECH
 
     private fun speak(message: String) {
         if (message.isBlank()) return
@@ -435,12 +543,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+
+        mainHandler.removeCallbacksAndMessages(null)
+
         try {
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
             speechRecognizer = null
+
             textToSpeech?.stop()
             textToSpeech?.shutdown()
+
         } catch (e: Exception) {
             Log.e("AURA", "Cleanup error", e)
         }
@@ -472,6 +585,7 @@ private fun AuraScreen(
         status == "CONNECTING TO GEMINI..." ||
         status == "AURA RESPONDING" ||
         status == "HEY JARVIS STANDBY ACTIVE" ||
+        status == "STARTING HEY JARVIS..." ||
         status.startsWith("COMMAND:") ||
         status.startsWith("AURA ACTION:")
 
@@ -490,7 +604,10 @@ private fun AuraScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 28.dp),
+                    .padding(
+                        horizontal = 22.dp,
+                        vertical = 28.dp
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
 
@@ -516,7 +633,9 @@ private fun AuraScreen(
 
                     Text(
                         "● SYSTEM ONLINE",
-                        color = if (active) Color(0xFF4DFFB2) else dimBlue,
+                        color = if (active)
+                            Color(0xFF4DFFB2)
+                        else dimBlue,
                         fontSize = 10.sp
                     )
                 }
@@ -529,7 +648,9 @@ private fun AuraScreen(
 
                 Text(
                     "AURA",
-                    color = if (active) Color(0xFFBDEEFF) else Color(0xFF52677A),
+                    color = if (active)
+                        Color(0xFFBDEEFF)
+                    else Color(0xFF52677A),
                     fontSize = 34.sp,
                     letterSpacing = 6.sp
                 )
@@ -550,7 +671,8 @@ private fun AuraScreen(
                         .background(Color(0xFF07111D))
                         .border(
                             1.dp,
-                            if (active) blue.copy(alpha = 0.8f)
+                            if (active)
+                                blue.copy(alpha = 0.8f)
                             else Color(0xFF203448),
                             RoundedCornerShape(18.dp)
                         )
@@ -559,7 +681,9 @@ private fun AuraScreen(
                 ) {
                     Text(
                         status,
-                        color = if (active) blue else Color(0xFF7892A5),
+                        color = if (active)
+                            blue
+                        else Color(0xFF7892A5),
                         fontSize = 14.sp,
                         letterSpacing = 2.sp
                     )
@@ -567,8 +691,11 @@ private fun AuraScreen(
                     Spacer(Modifier.height(8.dp))
 
                     Text(
-                        if (active) "AURA IS ACTIVE" else "TAP TO SPEAK",
-                        color = if (active) Color(0xFFBDEEFF)
+                        if (active)
+                            "AURA IS ACTIVE"
+                        else "TAP TO SPEAK",
+                        color = if (active)
+                            Color(0xFFBDEEFF)
                         else Color(0xFF718DA3),
                         fontSize = 17.sp
                     )
@@ -578,46 +705,68 @@ private fun AuraScreen(
 
                 Button(
                     onClick = onListen,
-                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF075B8B)
                     )
                 ) {
-                    Text("◉   TALK TO AURA", fontSize = 15.sp, letterSpacing = 2.sp)
+                    Text(
+                        "◉   TALK TO AURA",
+                        fontSize = 15.sp,
+                        letterSpacing = 2.sp
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
 
                 Button(
                     onClick = onWake,
-                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF063D55)
                     )
                 ) {
-                    Text("✦   ACTIVATE HEY JARVIS", fontSize = 14.sp, letterSpacing = 1.5.sp)
+                    Text(
+                        "✦   ACTIVATE HEY JARVIS",
+                        fontSize = 14.sp,
+                        letterSpacing = 1.5.sp
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
 
                 OutlinedButton(
                     onClick = onFloating,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("ENABLE FLOATING AURA", letterSpacing = 1.sp)
+                    Text(
+                        "ENABLE FLOATING AURA",
+                        letterSpacing = 1.sp
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
 
                 OutlinedButton(
                     onClick = onAccessibility,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("ENABLE PHONE CONTROL", letterSpacing = 1.sp)
+                    Text(
+                        "ENABLE PHONE CONTROL",
+                        letterSpacing = 1.sp
+                    )
                 }
 
                 Spacer(Modifier.height(24.dp))
@@ -628,7 +777,9 @@ private fun AuraScreen(
                 ) {
                     StatusItem(
                         title = "AI CORE",
-                        value = if (active) "ACTIVE" else "STANDBY",
+                        value = if (active)
+                            "ACTIVE"
+                        else "STANDBY",
                         active = active
                     )
 
@@ -638,10 +789,15 @@ private fun AuraScreen(
                             status == "LISTENING..." ||
                             status == "HEARING YOUR VOICE..." ||
                             status.startsWith("HEARING:")
-                        ) "LISTENING"
-                        else if (status == "HEY JARVIS STANDBY ACTIVE")
+                        ) {
+                            "LISTENING"
+                        } else if (
+                            status == "HEY JARVIS STANDBY ACTIVE"
+                        ) {
                             "WAKE READY"
-                        else "READY",
+                        } else {
+                            "READY"
+                        },
                         active = active
                     )
                 }
@@ -669,14 +825,28 @@ private fun StatusItem(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF08131F))
-            .border(1.dp, Color(0xFF1C3448), RoundedCornerShape(10.dp))
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .border(
+                1.dp,
+                Color(0xFF1C3448),
+                RoundedCornerShape(10.dp)
+            )
+            .padding(
+                horizontal = 18.dp,
+                vertical = 12.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(title, color = Color(0xFF7894A9), fontSize = 10.sp)
+        Text(
+            title,
+            color = Color(0xFF7894A9),
+            fontSize = 10.sp
+        )
+
         Text(
             value,
-            color = if (active) Color(0xFF42DFFF) else Color(0xFF60788B),
+            color = if (active)
+                Color(0xFF42DFFF)
+            else Color(0xFF60788B),
             fontSize = 12.sp
         )
     }
@@ -687,7 +857,9 @@ private fun StatusItem(
 @Composable
 private fun AuraReactor(active: Boolean) {
 
-    val transition = rememberInfiniteTransition(label = "aura reactor")
+    val transition = rememberInfiniteTransition(
+        label = "aura reactor"
+    )
 
     val pulse by transition.animateFloat(
         initialValue = 0.72f,
@@ -718,6 +890,7 @@ private fun AuraReactor(active: Boolean) {
     val bright = Color(0xFFBDEFFF)
 
     Canvas(modifier = Modifier.size(290.dp)) {
+
         val cx = size.width / 2f
         val cy = size.height / 2f
         val radius = size.minDimension * 0.46f
@@ -728,8 +901,12 @@ private fun AuraReactor(active: Boolean) {
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    blue.copy(alpha = if (active) 0.30f else 0.035f),
-                    blue.copy(alpha = if (active) 0.10f else 0.015f),
+                    blue.copy(
+                        alpha = if (active) 0.30f else 0.035f
+                    ),
+                    blue.copy(
+                        alpha = if (active) 0.10f else 0.015f
+                    ),
                     Color.Transparent
                 ),
                 center = Offset(cx, cy),
@@ -740,21 +917,32 @@ private fun AuraReactor(active: Boolean) {
         )
 
         for (i in 0 until 12) {
-            val angle = Math.toRadians((i * 30.0) + rotation / 5.0)
+
+            val angle = Math.toRadians(
+                (i * 30.0) + rotation / 5.0
+            )
+
             val sign = if (i % 2 == 0) 1f else -1f
 
             val start = Offset(cx, cy)
+
             val p1 = Offset(
                 cx + cos(angle).toFloat() * radius * 0.55f,
                 cy + sin(angle).toFloat() * radius * 0.55f
             )
+
             val p2 = Offset(
-                cx + cos(angle + sign * 0.12).toFloat() * radius * 0.78f,
-                cy + sin(angle + sign * 0.12).toFloat() * radius * 0.78f
+                cx + cos(angle + sign * 0.12).toFloat()
+                    * radius * 0.78f,
+                cy + sin(angle + sign * 0.12).toFloat()
+                    * radius * 0.78f
             )
+
             val p3 = Offset(
-                cx + cos(angle + sign * 0.05).toFloat() * radius,
-                cy + sin(angle + sign * 0.05).toFloat() * radius
+                cx + cos(angle + sign * 0.05).toFloat()
+                    * radius,
+                cy + sin(angle + sign * 0.05).toFloat()
+                    * radius
             )
 
             val vein = Path().apply {
@@ -766,9 +954,13 @@ private fun AuraReactor(active: Boolean) {
 
             drawPath(
                 path = vein,
-                color = blue.copy(alpha = veinAlpha * 0.35f),
+                color = blue.copy(
+                    alpha = veinAlpha * 0.35f
+                ),
                 style = Stroke(
-                    width = if (active) 7.dp.toPx() else 3.dp.toPx(),
+                    width = if (active)
+                        7.dp.toPx()
+                    else 3.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             )
@@ -777,7 +969,9 @@ private fun AuraReactor(active: Boolean) {
                 path = vein,
                 color = blue.copy(alpha = veinAlpha),
                 style = Stroke(
-                    width = if (active) 1.8.dp.toPx() else 0.7.dp.toPx(),
+                    width = if (active)
+                        1.8.dp.toPx()
+                    else 0.7.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             )
@@ -785,15 +979,22 @@ private fun AuraReactor(active: Boolean) {
             val branch = Path().apply {
                 moveTo(p1.x, p1.y)
                 lineTo(
-                    cx + cos(angle + sign * 0.55).toFloat() * radius * 0.85f,
-                    cy + sin(angle + sign * 0.55).toFloat() * radius * 0.85f
+                    cx + cos(angle + sign * 0.55).toFloat()
+                        * radius * 0.85f,
+                    cy + sin(angle + sign * 0.55).toFloat()
+                        * radius * 0.85f
                 )
             }
 
             drawPath(
                 path = branch,
-                color = blue.copy(alpha = veinAlpha * 0.8f),
-                style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
+                color = blue.copy(
+                    alpha = veinAlpha * 0.8f
+                ),
+                style = Stroke(
+                    width = 1.3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
             )
         }
 
@@ -805,7 +1006,11 @@ private fun AuraReactor(active: Boolean) {
 
         for (i in 0 until 4) {
             drawArc(
-                color = blue.copy(alpha = if (active) 0.9f * pulse else 0.18f),
+                color = blue.copy(
+                    alpha = if (active)
+                        0.9f * pulse
+                    else 0.18f
+                ),
                 startAngle = rotation + i * 90f,
                 sweepAngle = 55f,
                 useCenter = false,
@@ -822,7 +1027,9 @@ private fun AuraReactor(active: Boolean) {
         }
 
         drawCircle(
-            color = Color(0xFF54778C).copy(alpha = if (active) 0.8f else 0.35f),
+            color = Color(0xFF54778C).copy(
+                alpha = if (active) 0.8f else 0.35f
+            ),
             radius = radius * 0.48f,
             style = Stroke(width = 5.dp.toPx())
         )
@@ -836,8 +1043,12 @@ private fun AuraReactor(active: Boolean) {
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (active) 1f else 0.25f),
-                    bright.copy(alpha = if (active) 0.95f else 0.12f),
+                    Color.White.copy(
+                        alpha = if (active) 1f else 0.25f
+                    ),
+                    bright.copy(
+                        alpha = if (active) 0.95f else 0.12f
+                    ),
                     blue.copy(alpha = glowAlpha),
                     Color.Transparent
                 ),
@@ -849,7 +1060,9 @@ private fun AuraReactor(active: Boolean) {
         )
 
         drawCircle(
-            color = bright.copy(alpha = if (active) 0.95f else 0.18f),
+            color = bright.copy(
+                alpha = if (active) 0.95f else 0.18f
+            ),
             radius = radius * 0.13f * pulse,
             center = Offset(cx, cy)
         )
