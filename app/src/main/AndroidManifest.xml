@@ -1,4 +1,5 @@
 
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -23,6 +24,15 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
 
+        <!-- Shizuku integration -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -46,7 +56,7 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- New offline Hey Jarvis detector -->
+        <!-- Offline Hey Jarvis detector -->
         <service
             android:name=".AuraWakeWordService"
             android:exported="false"
